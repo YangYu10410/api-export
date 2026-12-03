@@ -1,0 +1,5 @@
+[toolchain]
+# 需要 edition 2024（rustc >= 1.85），以及 wasm 组件目标。
+# 首次 `cargo` 会自动安装这个 target；如果环境不允许联网下载，删掉本文件手动 `rustup target add`。
+channel = "stable"
+targets = ["wasm32-wasip2"]

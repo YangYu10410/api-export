@@ -1,0 +1,142 @@
+# OpenIDEA 插件清单。字段含义见 openidea/plugins/README.md §2。
+id = "local.api-export"
+name = "API Export"
+version = "0.3.5"
+description = "把 Spring MVC Controller 导出成 Markdown、推送到 YAPI；可按接口多选。"
+# 上架社区市场时还要把 id 前缀换成你的 publisher。
+authors = ["YangYu <yangyu10410@163.com>"]
+# 仓库地址：https://github.com/YangYu10410/api-export
+license = "Apache-2.0"
+change-notes = "0.3.1 — 当前 Controller 改成只索引依赖闭包（大项目不再被截断）；关键日志同时写进 IDE 日志文件。"
+categories = ["tools"]
+icon = "icon.svg"
+# 组件按 SDK v0.1.57 构建，链接的是 openidea:plugin@1.20.0，
+# 所以要求 API 1.20（对应 OpenIDEA 0.1.57+）。写低了 IDE 会链接失败。
+engines.openidea = "^1.20"
+wasm = "dist/plugin.wasm"
+# 命令在 Search Everywhere › Actions 里立即可见；每个命令本身就隐含
+# on-command:<id> 激活，不需要也没有通配写法，故不声明 activation。
+
+[capabilities]
+# project.read  : 读项目里的 .java
+# project.write : 把 Markdown 写进项目（高风险，IDE 会给"等同于运行代码"的提示）
+# storage       : 存 YAPI Token
+required = ["project.read", "project.write", "storage"]
+# 两条网络权限都声明为可选：用户只导出 Markdown 时不必授予；
+# 填 https 的服务器用第一条，填 http 的用第二条，Apply 设置时逐条授权。
+optional = ["net:setting:yapiServer", "net.http:setting:yapiServer"]
+
+[[contributes.commands]]
+id = "export-selected"
+title = "API Export: 选择接口导出…"
+category = "API Export"
+when = "editorFocus"
+
+[[contributes.commands]]
+id = "export-markdown"
+title = "API Export: 导出当前 Controller 为 Markdown"
+category = "API Export"
+when = "editorFocus"
+
+[[contributes.commands]]
+id = "export-markdown-all"
+title = "API Export: 导出全部 Controller 为 Markdown"
+category = "API Export"
+
+[[contributes.commands]]
+id = "export-yapi"
+title = "API Export: 推送当前 Controller 到 YAPI"
+category = "API Export"
+when = "editorFocus"
+
+[[contributes.commands]]
+id = "export-yapi-all"
+title = "API Export: 推送全部 Controller 到 YAPI"
+category = "API Export"
+
+[[contributes.commands]]
+id = "set-yapi-token"
+title = "API Export: 设置 YAPI Token"
+category = "API Export"
+
+# 通知里的「打开接口」按钮靠这个命令跳转（通知正文是纯文本，点不了）。
+[[contributes.commands]]
+id = "open-url"
+title = "API Export: 打开链接"
+category = "API Export"
+
+# 导出 Markdown 成功后，通知里的「打开文件」按钮走这个命令。
+[[contributes.commands]]
+id = "open-file"
+title = "API Export: 打开文件"
+category = "API Export"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-selected"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-markdown"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-yapi"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "export-markdown-all"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "export-yapi-all"
+
+[[contributes.menus]]
+menu = "tools"
+command = "export-selected"
+
+[[contributes.menus]]
+menu = "tools"
+command = "export-markdown-all"
+
+[[contributes.menus]]
+menu = "tools"
+command = "export-yapi-all"
+
+[[contributes.menus]]
+menu = "tools"
+command = "set-yapi-token"
+
+# 选择导出用的面板：Ctrl+Alt+E 会把接口列表载入这里并拉到前面。
+# 用自定义面板而不是原生 pick_many，是因为原生对话框在部分 IDE 上会卡在
+# "waiting for your answer in another window"，而且不能筛选、不能调大小。
+[[contributes.views]]
+id = "picker"
+title = "API Export"
+location = "right"
+
+[[contributes.keymaps]]
+command = "export-selected"
+key = "Ctrl+Alt+E"
+
+[[contributes.keymaps]]
+command = "export-markdown"
+key = "Ctrl+Alt+M"
+
+[[contributes.keymaps]]
+command = "export-yapi"
+key = "Ctrl+Alt+Y"
+
+# 多页形式才能挂 actions：设置页里除了常规选项，还能直接点「设置 YAPI Token」。
+# Token 本身仍然存在插件私有 storage，不写进 IDE 的设置文件。
+[contributes.settings]
+title = "API Export"
+
+[[contributes.settings.pages]]
+id = "general"
+title = "常规"
+schema = "settings.schema.json"
+
+[[contributes.settings.pages.actions]]
+title = "设置 YAPI Token"
+command = "set-yapi-token"

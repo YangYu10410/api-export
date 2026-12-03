@@ -1,0 +1,1 @@
+# 构建产物目录（dist/plugin.wasm 由 openidea-plugin build 或 cargo build 生成，不入库）。

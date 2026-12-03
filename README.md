@@ -1,0 +1,169 @@
+# API Export for OpenIDEA
+
+把 Spring MVC 的 Controller 导出成 Markdown、推送到 [YAPI](https://github.com/YMFE/yapi) 的 [OpenIDEA](https://github.com/l0ng-ai/openidea) 插件。
+
+它参照 IntelliJ 插件 [easy-yapi](https://github.com/tangcent/easy-yapi) 的日常用法重写，但**不移植**它的规则引擎（`.easy.api.config` / Groovy 脚本）：采用「约定优先 + 少量设置项」，标准 Spring 注解开箱即用。
+
+---
+
+## ✅ 当前状态
+
+**已验证：`cargo check` / `cargo test` / wasm 打包全部通过。**
+
+| 验证项 | 结果 |
+|---|---|
+| `rustc` / `cargo` | 1.100.1（`edition = "2024"`，`wasm32-wasip2` 已安装） |
+| SDK 依赖 | `openidea-plugin` tag `v0.1.57`（`ceb02085`）可拉取、可编译 |
+| `cargo check --all-targets` | 通过，0 warning |
+| `cargo test` | 78 个测试通过，0 失败，0 忽略 |
+| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 393,650 字节（v0.1.2） |
+| 装进 OpenIDEA 手点 6 个命令 | **尚未验证**，需要你在 IDE 里跑一遍 |
+
+首次编译的真实问题只有 4 处（生命周期标注、临时值借用、路径拼接、Javadoc 被跳过），与最初预判的
+"SDK 签名对不上"无关：`Project` / `host` / `Task` / `HttpRequest` / `Error` 的用法与 v0.1.57 完全一致。
+剩余风险集中在 IDE 侧手测（`plugin.toml` 校验、capability 授权、命令入口是否出现）。
+
+---
+
+## 从零跑通
+
+前置：Rust ≥ 1.85（`edition = "2024"`）、能访问 GitHub 与 crates.io。
+
+`rust-toolchain.toml` 已经把 `stable` 与 `wasm32-wasip2` 钉住，第一次 `cargo` 会自动装 target；
+如果机器不允许联网下载，删掉该文件后手动执行 `rustup target add wasm32-wasip2`。
+
+```bash
+# 1. 纯逻辑验证（不产出 wasm，最快的反馈回路）
+cargo check
+cargo test
+
+# 2. 构建插件（产物名是 crate 名 + .wasm）
+cargo build --release --target wasm32-wasip2
+# Windows:
+copy target\wasm32-wasip2\release\api_export.wasm dist\plugin.wasm
+# macOS / Linux:
+cp target/wasm32-wasip2/release/api_export.wasm dist/plugin.wasm
+
+# 3. 安装（二选一）
+#    方式 A：打包成 .oiplugin 再装（推荐，最小）
+#      dist/local.api-export-<版本>.oiplugin 已由 `cargo test` 之外的打包步骤生成；
+#      IDE 里 Settings › Plugins › Install Plugin from Package File… 选它。
+#      未签名包会提示一次警告，正常继续即可。
+#    方式 B：目录式，改完直接 Reload（开发时用）
+#      openidea-plugin link .        # 把本目录登记为 linked 插件
+#      之后改代码 → openidea-plugin build 或 cargo build → Settings › Plugins › Reload
+#      ⚠️ 不要把本目录直接用于「Install Plugin from Disk…」：它会把 target/（通常数 GB）
+#         一起复制到插件目录。要装目录，请只指向 dist/package/ 这个小目录。
+```
+
+**第一步永远是 `cargo check`。** 首次编译要拉 SDK 源码 + crates，耗时几分钟；
+已经踩过的坑记在 `docs/PLAN.md` 的「首次编译实际遇到的问题」。
+
+## 版本对齐
+
+`Cargo.toml` 里的 SDK 依赖写成：
+
+```toml
+openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.57" }
+```
+
+`tag` 是 **CLI/IDE 的版本号**，不是插件 API 版本号。查可用 tag：
+
+```bash
+git ls-remote --tags https://github.com/l0ng-ai/openidea
+```
+
+选与 OpenIDEA 版本一致的（`Settings › About` 能看到，形如 `0.1.57`）；拉不到就说明 tag 写错了。`plugin.toml` 里 `engines.openidea = "^1.20"` 表示需要 API 1.20+（对应 OpenIDEA 0.1.57+）——组件链接的就是 `openidea:plugin@1.20.0`，写低了 IDE 会拒绝链接。
+
+## 使用
+
+| 命令（Search Everywhere 搜 `API Export`） | 入口 | 说明 |
+|---|---|---|
+| **选择接口导出…** | 编辑器右键 / Tools / `Ctrl+Alt+E` | 把当前文件的接口载入右侧「API Export」面板：可筛选、多选，再点 Markdown / YAPI / 两者 |
+| 导出当前 Controller 为 Markdown | 编辑器右键 / `Ctrl+Alt+M` | 默认写到 `docs/<类注释或类名>.md`，会弹输入框让你改路径 |
+| 导出全部 Controller 为 Markdown | 项目视图右键 / Tools 菜单 | 每个 Controller 一个文件，写到 `markdownDir` |
+| 推送当前 Controller 到 YAPI | 编辑器右键 / `Ctrl+Alt+Y` | 分类按 Controller 类名自动创建 |
+| 推送全部 Controller 到 YAPI | 项目视图右键 | 同上，全项目 |
+| 设置 YAPI Token | Settings 设置页按钮 / Tools 菜单 | 存进插件私有 storage，不写进 IDE 设置文件 |
+
+### 首次配置
+
+1. `Settings › Plugins › API Export` 填 **YAPI 服务器地址**（如 `http://yapi.example.com`），点 Apply。
+   ⚠️ 地址填成 `http://` 时，IDE 会单独申请「允许明文 HTTP」权限；填 `https://` 则用另一条权限。这是 IDE 的安全模型，两条都已在 `plugin.toml` 里声明为可选能力。
+2. 点设置页里的 **「设置 YAPI Token」** 按钮（或执行同名命令），粘贴项目私有 token（YAPI 项目页 › 设置 › token）。
+   Token 没设置时，推送/选择导出到 YAPI 会**当场弹输入框**要一个，回车即保存，不用先跑去设置页。
+3. `Ctrl+Alt+E` 会把当前文件的接口载入右侧「API Export」面板：顶部筛选、列表多选、底部还有 Token 输入框
+   （没配 Token 时直接在那儿填，点「保存 Token」即可）。面板是 IDE 自己的工具窗口，可以拖动/缩放。
+4. 对某个 Controller 执行推送，成功后提示会给出 YAPI 链接。
+
+## 能力与权限
+
+| 能力 | 风险 | 用途 |
+|---|---|---|
+| `project.read` | 低 | 读取项目里的 `.java` |
+| `project.write` | **高** | 写 Markdown 文件到项目里 |
+| `storage` | 低 | 保存 YAPI Token |
+| `net:setting:yapiServer` | 中 | 访问 HTTPS 的 YAPI |
+| `net.http:setting:yapiServer` | 中 | 访问明文 HTTP 的 YAPI |
+
+`project.write` 会被渲染成"等同于在你的机器上运行代码"级别的高风险提示——这是 IDE 的既定规则，因为插件确实会写文件。所有写入都限制在项目根目录内、只写 `.md`。
+
+## 已知限制
+
+- 只解析**声明类型**，不做类型推断：`var`、链式调用推导出来的泛型、动态返回值会退化成 `object`。
+- 只支持 Java 源码，不支持 Kotlin。
+- 只支持 Spring MVC 注解，不支持 JAX-RS / Feign / Dubbo / gRPC / Actuator。
+- 不读取 `.easy.api.config` 与 Groovy 规则脚本；需要自定义时改插件设置或提 issue。
+- 类型解析按 Java 作用域规则：完整名 → 显式 import → 同包 → 通配 import → 简单名。
+  显式 import 指向项目外的类（例如 Spring Data 的 `Page`）**不会再退回项目内的同名类**；
+  只剩简单名且有多个同名候选时不猜，退化成 `object`。
+- 第三方分页容器（`Page` / `Slice` / `IPage` / `PageImpl` / `Window`）按「一页 = 一个数组」输出 `T[]` ——
+  它们不在项目源码里，拿不到真实字段名（Spring Data `Page` 真实 JSON 是 `content` / `totalElements` 那一套）。
+- **索引预算 16 MiB**：每次导出都会扫一遍项目里所有 `.java` 自建类型索引（IDE 不提供类型系统）。
+  源码总量超过 16 MiB 就截断，并在 Output 与通知里说明，被截断没覆盖到的类型退化成 `object`。
+  这样做是为了不撞上 IDE 的单次调用 CPU 上限，原因见 `docs/PLAN.md` 的「IDE 侧的硬限制」。
+- YAPI 侧按 `path + method` 幂等（与 easy-yapi 默认行为一致），不做字段级 diff。
+
+## 目录结构
+
+```
+examples/
+└── dump.rs           # 不开 IDE，直接把一个源码目录解析成 Markdown（对拍 / 排查用）
+src/
+├── lib.rs            # 插件入口：命令路由、任务、通知
+├── config.rs         # 设置/存储
+├── model.rs          # 统一模型 + Java AST
+├── labels.rs         # 中英文文案
+├── java/             # 扫描器、Javadoc、解析器、全局索引
+├── spring.rs         # 注解 → ApiDoc
+├── resolve.rs        # 泛型/继承/深度/循环
+├── schema.rs         # 字段树 → 表格 / demo / JSON Schema
+├── markdown.rs       # ApiDoc → Markdown
+└── yapi.rs           # YAPI 客户端与请求体
+tests/
+├── common/mod.rs     # fixture 装载
+├── fixtures/         # 自造的 Spring 样例工程 + Markdown 期望文件
+├── java_parse.rs
+├── spring_map.rs
+├── markdown_golden.rs
+└── yapi_flow.rs
+docs/
+├── PLAN.md           # 方案与里程碑
+└── SPEC.md           # 行为契约（解析规则 / 输出格式 / YAPI 接口）
+```
+
+## 不开 IDE 排查
+
+解析结果不对时，可以跳过 IDE，直接把一个源码目录跑成 Markdown 对拍：
+
+```bash
+cargo run --example dump -- /path/to/src/main/java UserController.java
+```
+
+第一个参数是源码根目录，第二个是文件名过滤（省略则导出该目录下所有 Controller）。
+它和插件走同一套解析 / 映射 / 渲染代码，只是把「读项目」换成了 `std::fs`，
+所以这里看到的 Markdown 与 IDE 里导出的一致。
+
+## 许可
+
+Apache-2.0。实现是独立重写，行为规格参考 [tangcent/easy-yapi](https://github.com/tangcent/easy-yapi) 的公开源码与文档；未复制其代码，也未包含其资源文件。

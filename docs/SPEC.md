@@ -1,0 +1,381 @@
+# 行为规格（实现契约）
+
+本文件定义插件"算什么、输出什么"。改代码前先改这里；改这里要同步改 fixture 与 golden。
+
+---
+
+## 1. Spring 解析
+
+### 1.1 Controller 判定
+一个类算 Controller，当且仅当它（或其父类/接口链）带有关注解之一：
+- `@RestController`
+- `@Controller`
+
+注解名可写全限定名或简单名，比较时只看简单名（`org.springframework.web.bind.annotation.RestController` 与 `RestController` 等价）。
+设置项 `controllerAnnotations` 可追加注解（逗号分隔，如 `@ApiController`）。
+
+### 1.2 路径合成
+
+```
+最终路径 = normalize(类级路径 ∪ 方法级路径)      // 笛卡尔积
+```
+
+- 类级：沿 `extends` / `implements` 链向上找第一个 `@RequestMapping`；取 `path` 属性，没有则取 `value`，都没有则取注解的单个位置参数（`@RequestMapping("/user")`）。
+- 方法级：`@GetMapping` / `@PostMapping` / `@PutMapping` / `@DeleteMapping` / `@PatchMapping` / `@RequestMapping`，取值规则同上。
+- 任一侧是数组（`{"/a","/b"}`）→ 交叉展开成多个接口。
+- 空路径按 `""` 处理；类级空 + 方法级 `/a` → `/a`。
+- `normalize`：保证以 `/` 开头；连续 `/` 合并为一个；`[^a-zA-Z0-9\-/_:.{}?=!]` 替换为 `/`；结尾不补 `/`。
+
+### 1.3 HTTP 方法
+1. `@Get/Post/Put/Delete/PatchMapping` → 对应方法（按注解名）。
+2. `@RequestMapping(method = RequestMethod.X)` → 取第一个枚举值；兼容 `method = {RequestMethod.GET, ...}`。
+3. 方法级缺失 → 继承类级 `method`。
+4. 仍缺失 → `POST`（与 easy-yapi 一致）。
+
+### 1.4 参数分类（按顺序，先命中者生效）
+
+| 顺序 | 条件 | 归类 |
+|---|---|---|
+| 0 | 类型是 `HttpServletRequest`/`HttpServletResponse`/`BindingResult`/`Model`/`ModelMap`/`ModelAndView` | 丢弃 |
+| 1 | `@RequestBody` | body（构造字段树） |
+| 2 | `@ModelAttribute` | GET → query（展开字段）；其它 → form |
+| 3 | `@RequestHeader` | header |
+| 4 | `@PathVariable` | path 参数 |
+| 5 | `@CookieValue` | 不成为参数；把 `需要 Cookie: <name>` 追加到接口描述 |
+| 6 | `@RequestParam` | query（任何方法都算 query）；类型是文件时进 form 并标 `file` |
+| 7 | `@RequestPart` 或类型是 `MultipartFile`/`MultipartFile[]` | form，`type=file` |
+| 8 | 无注解 + 简单类型（基本类型/包装/String/日期/枚举/BigDecimal/UUID） | query（任何方法） |
+| 9 | 无注解 + 复合对象 | GET → 展开成多个 query；其它 → 展开成 form（`type=text`） |
+
+参数名：注解的 `value` > `name` > 源码里的形参名。
+必填：`required=false` → 否；否则默认 **是**；再被 `@NotNull`/`@NotBlank`/`@NotEmpty`/`@NonNull` 强制为是。
+默认值：注解 `defaultValue`，过滤 Spring 的哨兵值（含 `\n`、`\t` 或明显是 `ValueConstants.DEFAULT_NONE` 的串）。
+
+### 1.5 响应
+- 返回类型 `void` → 无响应体（`res_body` 为空串）。
+- `ResponseEntity<T>` / `HttpEntity<T>` / `Mono<T>` → 取 `T`；`Flux<T>` → `List<T>`。
+- 业务包装（`Result<T>` 等）**不自动拆**，按真实结构输出（与 easy-yapi 默认一致）。
+
+---
+
+## 2. 类型与字段解析
+
+### 2.1 `TypeRef` → 字段树
+| Java 类型 | Kind |
+|---|---|
+| `byte/short/int/long/char/Integer/Long/Short/Byte` | `int` / `long`（int 族为 int，long 族为 long） |
+| `float/double/Float/Double/BigDecimal` | `number` |
+| `boolean/Boolean` | `boolean` |
+| `String/CharSequence/UUID/Date/LocalDate/LocalDateTime/LocalTime/Instant/Timestamp/ObjectId/URI/URL` | `string` |
+| `List/Set/Collection/Iterable/*List/*Set/数组` | `array`（元素类型递归） |
+| `Map/*Map` | `map` |
+| `Optional<T>` | `T` |
+| `Object` / 未知类型 | `object`（无字段） |
+| 项目内类 | `object` + 字段 |
+| 枚举 | `string` + `enum` 值列表 |
+
+### 2.1.1 类型解析与外部类型
+
+简单名按 Java 的作用域规则解析：完整名 → 显式单类型 import → 同包 → 通配 import → 简单名。
+
+- **显式 import 命中名字、但项目里没有这个类** → 判定为外部库类型（如
+  `import org.springframework.data.domain.Page;`），**不再退回项目内的同名类**。
+  旧实现会退回，导致 `Page<ModelResp>` 被解析成项目里另一个 `Page`，字段整段是错的。
+- 只剩简单名一条线索、且存在多个同名候选时**不猜**，退化成 `object`。
+- 第三方泛型容器按惯例退化：`Page` / `PageImpl` / `Slice` / `IPage` / `Window` → 元素数组 `T[]`
+  （项目里真有同名类时以项目类为准，走上面的正常展开）。
+
+### 2.2 字段来源与顺序
+1. 父类字段在前，子类字段在后；同名以子类为准（去掉父类那条）。
+2. 接口里的常量/字段不展开。
+3. 跳过：`static`、`transient`、`@JsonIgnore`、`@JsonBackReference`。
+4. `record` 的组件视为字段（带类型与 Javadoc `@param`）。
+5. 字段名可用 `@JsonProperty("x")` / `@SerializedName` 改名；`@JsonNaming` 不支持。
+
+### 2.3 描述来源（优先级从高到低）
+字段：`@ApiModelProperty(notes)` > `@ApiModelProperty(value)` > `@Schema(description)` > 字段 Javadoc > 空。
+方法：`@ApiOperation(value)` 作为接口名候选（优先 Javadoc 首行，其次方法名）；`@ApiOperation(notes)` 作为描述补充。
+类：`@Api(tags/value)` 其次 Javadoc 首行，用作文件名与 YAPI 分类描述。
+
+### 2.4 泛型与继承
+- 类级类型参数在展开字段时替换：`Page<User>` 里的 `T` → `User`。
+- 父类带参数时按子类实参替换（`class UserPage extends Page<User>`）。
+- 未提供的类型参数 → `object`。
+
+### 2.5 深度与循环
+- 深度上限 `maxDepth`（默认 10）；超限输出空 `object`。
+- 循环引用（当前路径上出现过同一 FQN）→ 输出空 `object`。
+- 集合里的元素同样受深度约束。
+
+---
+
+## 3. Markdown 输出
+
+### 3.1 文件
+- 路径：`<markdownDir>/<文件名>.md`；`markdownDir` 默认 `docs`。
+- 文件名：类 Javadoc 首行（去掉 markdown 标记与首尾空白）> 类简单名；把 `\ / : * ? " < > |` 替换为 `-`；长度截到 80 字符；空则用简单名。
+- 编码 UTF-8，换行 `\n`。
+
+### 3.2 结构（单 Controller 一个文件）
+
+````markdown
+# {类名}
+
+---
+### {接口名}
+
+> BASIC
+
+**路径:** /api/users
+
+**方法:** POST
+
+**描述:**
+
+{描述，可空，空则整段省略}
+
+> REQUEST
+
+**请求头:**
+
+| 名称 | 值 | 是否必需 | 描述 |
+| ------------ | ------------ | ------------ | ------------ |
+| Content-Type | application/json | 否 |  |
+
+**路径参数:**
+
+| 名称 | 值 | 是否必需 | 描述 |
+| ...
+
+**查询参数:**
+
+| ...
+**表单数据:**
+
+| 名称 | 值 | 是否必需 | 类型 | 描述 |
+| ...
+
+**请求体:**
+
+| 名称 | 类型 | 描述 |
+| ------------ | ------------ | ------------ |
+| name | string | 用户名 |
+| &ensp;&ensp;&#124;─id | long |  |
+
+**请求示例:**
+
+```json
+{
+  "name": ""
+}
+```
+
+> RESPONSE
+
+**响应体:**
+
+| 名称 | 类型 | 描述 |
+| ...
+
+**响应示例:**
+
+```json
+{
+  "code": 0
+}
+```
+````
+
+规则：
+- 只有存在对应部分时才输出该小节（空数组、`None` 一律省略）。
+- 无任何请求内容时 `> REQUEST` 后留空行，仍保留该标题（与 easy-yapi 一致）。
+- 表格列宽固定字符串 `------------`（12 个 `-`），不随内容变化。
+- 单元格转义：`|` → `\|`，换行 → `<br>`，首尾空白 trim。
+- 嵌套层级前缀：每层一个 `&ensp;&ensp;&#124;─`，深度从 0 开始。
+- 是否必需：`是`/`否`（英文 `YES`/`NO`）。
+- 示例 JSON：2 空格缩进。
+
+### 3.3 文案（依 `host::locale()` 前缀选中文，否则英文）
+
+| key | 中文 | English |
+|---|---|---|
+| basic | `BASIC` | `BASIC` |
+| request | `REQUEST` | `REQUEST` |
+| response | `RESPONSE` | `RESPONSE` |
+| path | `路径` | `Path` |
+| method | `方法` | `Method` |
+| desc | `描述` | `Desc` |
+| headers | `请求头` | `Headers` |
+| pathParams | `路径参数` | `Path Params` |
+| query | `查询参数` | `Query` |
+| form | `表单数据` | `Form` |
+| body | `请求体` | `Request Body` |
+| respBody | `响应体` | `Body` |
+| demo | `请求示例` | `Request Demo` |
+| respDemo | `响应示例` | `Response Demo` |
+| name/value/required/type | `名称`/`值`/`是否必需`/`类型` | `name`/`value`/`required`/`type` |
+
+---
+
+## 4. YAPI 契约
+
+### 4.1 端点
+
+| 用途 | 请求 |
+|---|---|
+| 取项目信息（含分类列表） | `GET {server}/api/project/get?token={token}` |
+| 新建分类 | `POST {server}/api/interface/add_cat`，body `{desc, project_id, name, token}` |
+| 保存接口 | `POST {server}/api/interface/save`，见 4.2 |
+
+`server` 来自设置 `yapiServer`（去掉尾部 `/`）；`token` 来自 storage `yapiToken`。
+两个 POST 都带 `Content-Type: application/json`。
+
+### 4.2 `save` 请求体
+
+固定字段：
+
+```json
+{
+  "token": "...",
+  "catid": "62",
+  "switch_notice": true,
+  "title": "创建用户",
+  "path": "/api/users",
+  "method": "POST",
+  "status": "done",
+  "type": "static",
+  "tag": [],
+  "api_opened": false,
+  "index": 0,
+  "edit_uid": 0,
+  "__v": 0,
+  "add_time": 1767000000,
+  "up_time": 1767000000,
+  "markdown": "创建用户",
+  "desc": "<p>创建用户</p>",
+  "query_path": { "params": [], "path": "/api/users" }
+}
+```
+
+请求侧：
+
+| 字段 | 条件 | 内容 |
+|---|---|---|
+| `req_headers` | 总有 | `[{name,value,desc,example,required}]`，`required` 是 0/1；有 body 时包含 `Content-Type` |
+| `req_query` | GET 或显式 query | `[{name,value,example,desc,required}]` |
+| `req_params` | 路径里有 `{}` | `[{name,example,desc}]` |
+| `req_body_type` | 有 body | `json` / `form` |
+| `req_body_form` | form | `[{name,example,type,required,desc}]`，`type` 为 `text`/`file` |
+| `req_body_is_json_schema` | 有 json body | `true` |
+| `req_body_other` | 有 json body | JSON Schema 文本 |
+
+响应侧：
+
+| 字段 | 内容 |
+|---|---|
+| `res_body_type` | 固定 `json` |
+| `res_body_is_json_schema` | `true` |
+| `res_body` | JSON Schema 文本；无响应体时 `""` |
+
+### 4.3 JSON Schema 形态
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "type": "object",
+  "properties": {
+    "name": { "type": "string", "description": "用户名" },
+    "status": { "type": "string", "enum": ["active", "inactive"] },
+    "items": { "type": "array", "items": { "type": "object", "properties": {} } }
+  },
+  "required": ["name"]
+}
+```
+
+- `int`/`long` → `"integer"`，`number` → `"number"`，`map` → `"object"`（无 properties）。
+- `enum` 只对枚举类型输出。
+- `required` 只在非空时输出。
+
+### 4.4 分类（cat）
+
+1. 名字 = Controller 简单类名；`desc` = 类 Javadoc 首行（空则同名）。
+2. 每次导出的第一个接口前，用 `project/get` 的 `data.cat` 建映射 `name → _id`；缺失则 `add_cat` 并把返回值写入映射（同一进程内缓存）。
+3. `project_id` = `project/get` 的 `data._id`。
+
+### 4.5 成功判定
+
+- HTTP 状态 ≠ 200 → 失败，原因 `HTTP {status}`。
+- 响应不是 JSON → 失败，原因 `返回不是 JSON`。
+- `errcode == 0` 或 `code == 0` 或 `message` 属于 `{"成功", "成功！"}` → 成功。
+- 否则失败，原因取 `errmsg` > `message` > `未知错误`。
+
+### 4.6 幂等
+
+不发送 `id`：由 YAPI 按 `path + method` 覆盖（等价 easy-yapi 的 `ALWAYS_UPDATE`）。同一接口改标题不会产生新记录。
+
+---
+
+## 5. 命令与设置
+
+### 5.1 命令
+
+| id | 标题 | 前置 | 行为 |
+|---|---|---|---|
+| `export-selected` | 选择接口导出… | 编辑器里有 `.java` 文件 | 分析当前文件 → 接口存进插件实例 → `host::reveal_view("picker")` 打开右侧面板；面板勾选后由 `ViewEvent::Message` 回传 `{action:"export",target,picked}` 再导出 |
+| `export-markdown` | 导出当前 Controller 为 Markdown | 编辑器里有 `.java` 文件 | 解析当前文件 → 输入框预填 `docs/<名>.md` → 写盘 → 打开 |
+| `export-markdown-all` | 导出全部 Controller 为 Markdown | 打开项目 | 遍历项目 → 每个 Controller 一个文件 |
+| `export-yapi` | 推送当前 Controller 到 YAPI | 已配 server + token | 同 4.x |
+| `export-yapi-all` | 推送全部 Controller 到 YAPI | 同上 | 同 4.x |
+| `set-yapi-token` | 设置 YAPI Token | — | `host::input` → `storage::set("yapiToken")` |
+
+### 5.2 设置项
+
+| key | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `yapiServer` | string | `""` | YAPI 地址，`http(s)://host[:port]` |
+| `yapiSwitchNotice` | boolean | `true` | 推送时通知项目成员 |
+| `markdownDir` | string | `docs` | Markdown 输出目录（项目相对路径） |
+| `markdownOpenAfterExport` | boolean | `true` | 导出后打开文件 |
+| `maxDepth` | integer | `10` | 字段展开深度上限 |
+| `controllerAnnotations` | string | `@RestController,@Controller` | 追加的 Controller 注解 |
+
+Token 不在设置里（避免明文进 IDE 设置文件），存在插件 storage `yapiToken`；
+设置页的「设置 YAPI Token」按钮和选择面板底部的输入框都写同一个 key。
+
+### 5.2.1 选择面板（`[[contributes.views]]` id = `picker`）
+
+- body 是 `Body::Html`，在 IDE 的沙箱 iframe 里渲染。顶部筛选、复选列表、三个导出按钮、
+  Token 输入框都在这一页里；勾选状态只存在 JS 里，筛选不会丢选择。
+- 页面 → 插件：`openidea.postMessage(JSON)`，两种消息
+  - `{action:"export", target:"markdown"|"yapi"|"both", picked:[扁平下标]}`
+  - `{action:"token", value:"…"}`
+- 插件 → 页面：`host::post_view_message(view, {"message":"…"})`，页面显示在状态行。
+- 扁平下标按「分组顺序 × 组内声明顺序」从 0 递增；`picked` 里的下标不存在时忽略。
+- 接口名优先用 `ApiDoc.name`，为空时退化成 `<METHOD> <path>`。
+
+### 5.3 错误文案
+
+| 场景 | 文案 |
+|---|---|
+| 当前文件不是 Java | `当前文件不是 Java 源文件，请先打开一个 Controller。` |
+| 不是 Controller | `没有在该类上找到 @RestController/@Controller，未发现可导出的接口。` |
+| 没有接口 | `未找到可导出的接口。` |
+| 未配 server | `未配置 YAPI 服务器地址：Settings › Plugins › API Export。` |
+| 未配 token | 不报错：推送前 `host::input` 当场要一个，回车写入 `storage`，取消则整次导出中止 |
+| 网络被拒 | `没有访问 {host} 的权限：请在 Settings › Plugins › API Export 里确认服务器地址并 Apply。` |
+| 写文件被拒 | `无法写入 {path}（文件可能已打开且有未保存修改），请保存后重试。` |
+| 成功（单文件） | `已导出到：{path}` |
+| 成功（全项目） | `共 {n} 个 Controller、{m} 个接口，写入 {files} 个文件。` |
+| 部分失败 | `{ok} 个成功，{fail} 个失败；详情见 Output › API Export。` |
+
+---
+
+## 6. 明确不支持
+
+- Kotlin / Groovy 源码
+- JAX-RS、Feign、Dubbo、gRPC、Actuator、Spring WebFlux 专属注解（`Mono`/`Flux` 仅做拆包）
+- `.easy.api.config`、`easy.api.yml`、Groovy 规则脚本
+- Postman / curl / OpenAPI / HttpClient 通道
+- `@RequestMapping(params=...)` 的约束语义（`params` 只当必填 query）
+- `@JsonNaming` / `@JsonView` / `@JsonUnwrapped`
+- 类型推断（`var`、链式调用）

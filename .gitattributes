@@ -1,0 +1,8 @@
+# 统一换行，避免 Windows 上把测试 fixture 改成 CRLF。
+* text=auto eol=lf
+
+# 二进制产物
+*.wasm binary
+*.png binary
+*.jpg binary
+*.zip binary

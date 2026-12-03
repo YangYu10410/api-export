@@ -1,0 +1,29 @@
+[package]
+name = "api-export"
+version = "0.3.5"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+description = "Export Spring MVC controllers to Markdown and YAPI from OpenIDEA"
+license = "Apache-2.0"
+
+# 独立 workspace：插件是独立仓库，不能被外层 Cargo.toml 收养。
+[workspace]
+
+[lib]
+# cdylib 产出 wasm 组件；rlib 让 tests/ 下的集成测试能 use 到模块。
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# tag 是 CLI/IDE 的版本号，不是插件 API 版本号；换 IDE 版本时这里要跟着改。
+openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.57" }
+serde = { version = "1", features = ["derive"] }
+# preserve_order 让示例 JSON 与表格顺序保持"字段声明顺序"，否则 Map 会按字母序输出。
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"

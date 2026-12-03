@@ -1,0 +1,39 @@
+{
+  "properties": {
+    "yapiServer": {
+      "type": "string",
+      "title": "YAPI 服务器地址",
+      "description": "例如 https://yapi.example.com 或 http://yapi.example.com:3000。改完点 Apply 后，IDE 会为此地址申请网络权限。",
+      "default": ""
+    },
+    "yapiSwitchNotice": {
+      "type": "boolean",
+      "title": "推送时通知项目成员",
+      "description": "对应 YAPI 的 switch_notice 字段。",
+      "default": true
+    },
+    "markdownDir": {
+      "type": "string",
+      "title": "Markdown 输出目录",
+      "description": "相对项目根目录，例如 docs。不存在时会自动创建。",
+      "default": "docs"
+    },
+    "markdownOpenAfterExport": {
+      "type": "boolean",
+      "title": "导出后打开 Markdown",
+      "default": true
+    },
+    "maxDepth": {
+      "type": "integer",
+      "title": "字段展开深度上限",
+      "description": "超过该深度的嵌套对象只输出为 object。",
+      "default": 10
+    },
+    "controllerAnnotations": {
+      "type": "string",
+      "title": "Controller 注解（逗号分隔）",
+      "description": "默认识别 @RestController 与 @Controller；如果项目里有自定义组合注解，在这里追加。",
+      "default": "@RestController,@Controller"
+    }
+  }
+}
