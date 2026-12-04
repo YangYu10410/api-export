@@ -367,6 +367,7 @@ YAPI 页的「设置 YAPI Token」按钮和选择面板底部的输入框都写�
 
 - body 是 `Body::Html`，在 IDE 的沙箱 iframe 里渲染。顶部筛选、复选列表、三个导出按钮、
   Token 输入框都在这一页里；勾选状态只存在 JS 里，筛选不会丢选择。
+- 筛选框右侧的按钮在「全选 / 全不选」间切换，只作用于当前筛选结果；被筛选隐藏的勾选保持不变。
 - 页面 → 插件：`openidea.postMessage(JSON)`，两种消息
   - `{action:"export", target:"markdown"|"yapi"|"both", picked:[扁平下标]}`
   - `{action:"token", value:"…"}`

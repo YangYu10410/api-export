@@ -447,7 +447,10 @@ button:hover{background:var(--openidea-bg-hover)}
 #status{color:var(--openidea-fg-muted);min-height:1.2em}
 </style>
 <div class="wrap">
-  <input id="q" type="text" placeholder="筛选：接口名 / 路径 / 方法">
+  <div class="bar">
+    <input id="q" type="text" placeholder="筛选：接口名 / 路径 / 方法" style="flex:1">
+    <button id="all">全选</button>
+  </div>
   <div class="list" id="list"></div>
   <div class="bar">
     <button data-target="markdown">导出 Markdown</button>
@@ -466,30 +469,42 @@ button:hover{background:var(--openidea-bg-hover)}
 const PICKER_SCRIPT: &str = r#"
 const listEl = document.getElementById('list');
 const qEl = document.getElementById('q');
+const allEl = document.getElementById('all');
 const stEl = document.getElementById('status');
 const chosen = new Set();
-function draw() {
+function visible() {
   const kw = qEl.value.trim().toLowerCase();
+  return ITEMS.filter(it => !kw || (it.n + ' ' + it.m + ' ' + it.p).toLowerCase().includes(kw));
+}
+function draw() {
+  const shown = visible();
   listEl.innerHTML = '';
-  ITEMS.filter(it => !kw || (it.n + ' ' + it.m + ' ' + it.p).toLowerCase().includes(kw))
-    .forEach(it => {
-      const row = document.createElement('div');
-      row.className = 'row';
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = chosen.has(it.i);
-      cb.addEventListener('change', () => { cb.checked ? chosen.add(it.i) : chosen.delete(it.i); });
-      const n = document.createElement('span');
-      n.className = 'n';
-      n.textContent = it.n;
-      const mp = document.createElement('span');
-      mp.className = 'mp';
-      mp.textContent = it.m + '  ' + it.p;
-      row.append(cb, n, mp);
-      listEl.appendChild(row);
-    });
+  shown.forEach(it => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = chosen.has(it.i);
+    cb.addEventListener('change', () => { cb.checked ? chosen.add(it.i) : chosen.delete(it.i); });
+    const n = document.createElement('span');
+    n.className = 'n';
+    n.textContent = it.n;
+    const mp = document.createElement('span');
+    mp.className = 'mp';
+    mp.textContent = it.m + '  ' + it.p;
+    row.append(cb, n, mp);
+    listEl.appendChild(row);
+  });
+  // 只按当前筛选结果判断，被隐藏项的选择不参与。
+  allEl.textContent = shown.length && shown.every(it => chosen.has(it.i)) ? '全不选' : '全选';
 }
 qEl.addEventListener('input', draw);
+allEl.addEventListener('click', () => {
+  const shown = visible();
+  const all = shown.length && shown.every(it => chosen.has(it.i));
+  shown.forEach(it => all ? chosen.delete(it.i) : chosen.add(it.i));
+  draw();
+});
 document.querySelectorAll('button[data-target]').forEach(btn => {
   btn.addEventListener('click', () => {
     if (!chosen.size) { stEl.textContent = '先在列表里勾选接口'; return; }

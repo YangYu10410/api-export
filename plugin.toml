@@ -1,13 +1,13 @@
 # OpenIDEA 插件清单。字段含义见 openidea/plugins/README.md §2。
 id = "local.api-export"
 name = "API Export"
-version = "0.4.1"
+version = "0.5.0"
 description = "把 Spring MVC Controller 导出成 Markdown、推送到 YAPI；可按接口多选。"
 # 上架社区市场时还要把 id 前缀换成你的 publisher。
 authors = ["YangYu <yangyu10410@163.com>"]
 # 仓库地址：https://github.com/YangYu10410/api-export
 license = "Apache-2.0"
-change-notes = "0.4.1 — 第三方 Page/Slice/IPage 输出分页字段；新增「类型结构」typeShapes 配置，可补外部类型/父类/请求参数；修复 YAPI 分类列表为空导致重复创建同名分类；设置页拆分。"
+change-notes = "0.5.0 — 选择面板新增「全选 / 全不选」按钮，只作用于当前筛选结果，被筛选隐藏的勾选保持不变。"
 categories = ["tools"]
 icon = "icon.svg"
 # 组件按 SDK v0.1.57 构建，链接的是 openidea:plugin@1.20.0，
