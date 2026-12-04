@@ -82,8 +82,25 @@
   `import org.springframework.data.domain.Page;`），**不再退回项目内的同名类**。
   旧实现会退回，导致 `Page<ModelResp>` 被解析成项目里另一个 `Page`，字段整段是错的。
 - 只剩简单名一条线索、且存在多个同名候选时**不猜**，退化成 `object`。
-- 第三方泛型容器按惯例退化：`Page` / `PageImpl` / `Slice` / `IPage` / `Window` → 元素数组 `T[]`
-  （项目里真有同名类时以项目类为准，走上面的正常展开）。
+- 第三方分页容器按约定形态输出（项目里真有同名类时以项目类为准，走上面的正常展开）：
+
+  | 容器 | 输出 |
+  |---|---|
+  | Spring Data `Page` / `PageImpl` | 对象：`content: T[]`、`totalElements`、`totalPages`、`number`、`size`、`numberOfElements`、`first`、`last`、`empty` |
+  | Spring Data `Slice` | 对象：`content: T[]`、`number`、`size`、`numberOfElements`、`first`、`last`、`hasNext`、`hasPrevious` |
+  | MyBatis-Plus `IPage` / `Page` | 对象：`records: T[]`、`total`、`size`、`current`、`pages` |
+  | Spring Data `Window` | 元素数组 `T[]` |
+
+  `Page` 同名：按显式 import / 全限定名 / 通配 import 区分 Spring Data 与 MyBatis-Plus；没有线索时按 `T[]`。
+  只输出顶层分页元数据，不展开 `pageable` / `sort`；字段名是约定形态，不是从 JAR 解析。
+
+  **用户类型结构（`typeShapes`）**：设置项是多行 JSON，可按 FQN / 简单名给外部类型补字段。
+  - 匹配顺序：FQN → 显式/通配 import 能确定的 FQN → 简单名。
+  - 合并：项目内解析字段、内置分页字段保留；用户同名字段覆盖，新字段追加；`T` / `T[]` 对应当前类型的第一个泛型实参。
+  - 外部自定义容器没有内置字段时，配置里要用 `T[]` 指明元素字段；否则只输出配置字段。
+  - 外部父类：配置的父类字段合并到子类，子类同名字段优先。
+  - 请求参数：外部方法参数展开时使用配置字段；`@RequestParam` 修饰的复合对象仍按单个参数处理。
+  - 非法配置：记录 warning 并回退到内置/普通解析。
 
 ### 2.2 字段来源与顺序
 1. 父类字段在前，子类字段在后；同名以子类为准（去掉父类那条）。
@@ -332,17 +349,19 @@
 
 ### 5.2 设置项
 
-| key | 类型 | 默认 | 说明 |
-|---|---|---|---|
-| `yapiServer` | string | `""` | YAPI 地址，`http(s)://host[:port]` |
-| `yapiSwitchNotice` | boolean | `true` | 推送时通知项目成员 |
-| `markdownDir` | string | `docs` | Markdown 输出目录（项目相对路径） |
-| `markdownOpenAfterExport` | boolean | `true` | 导出后打开文件 |
-| `maxDepth` | integer | `10` | 字段展开深度上限 |
-| `controllerAnnotations` | string | `@RestController,@Controller` | 追加的 Controller 注解 |
+| 页面 | key | 类型 | 默认 | 说明 |
+|---|---|---|---|---|
+| 常规 | `controllerAnnotations` | string | `@RestController,@Controller` | Controller 注解列表 |
+| 常规 | `maxDepth` | integer | `10` | 字段展开深度上限 |
+| 类型结构 | `typeShapes` | string | `""` | 自定义类型结构 JSON（多行） |
+| YAPI | `yapiServer` | string | `""` | YAPI 地址，`http(s)://host[:port]` |
+| YAPI | `yapiSwitchNotice` | boolean | `true` | 推送时通知项目成员 |
+| Markdown | `markdownDir` | string | `docs` | Markdown 输出目录（项目相对路径） |
+| Markdown | `markdownOpenAfterExport` | boolean | `true` | 导出后打开文件 |
 
 Token 不在设置里（避免明文进 IDE 设置文件），存在插件 storage `yapiToken`；
-设置页的「设置 YAPI Token」按钮和选择面板底部的输入框都写同一个 key。
+YAPI 页的「设置 YAPI Token」按钮和选择面板底部的输入框都写同一个 key。
+设置页拆分为常规 / 类型结构 / YAPI / Markdown 四页。
 
 ### 5.2.1 选择面板（`[[contributes.views]]` id = `picker`）
 

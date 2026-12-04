@@ -1,0 +1,15 @@
+{
+  "properties": {
+    "markdownDir": {
+      "type": "string",
+      "title": "Markdown 输出目录",
+      "description": "相对项目根目录，例如 docs。不存在时会自动创建。",
+      "default": "docs"
+    },
+    "markdownOpenAfterExport": {
+      "type": "boolean",
+      "title": "导出后打开 Markdown",
+      "default": true
+    }
+  }
+}

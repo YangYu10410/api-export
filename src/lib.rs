@@ -28,6 +28,7 @@ pub mod model;
 pub mod resolve;
 pub mod schema;
 pub mod spring;
+pub mod type_shape;
 pub mod yapi;
 
 use std::collections::{HashMap, HashSet};
@@ -733,9 +734,14 @@ fn analyze(ctx: &Invocation, scope: Scope, config: Config, task: &Task) -> Resul
         );
     }
 
+    let (type_shapes, warnings) = type_shape::TypeShapes::parse(&config.type_shapes);
+    for warning in warnings {
+        log_line(&format!("typeShapes：{warning}"));
+    }
     let options = spring::SpringOptions {
         controller_annotations: config.controller_annotations.clone(),
         max_depth: config.max_depth,
+        type_shapes,
     };
     let spring = spring::Spring::new(&index, &options);
 

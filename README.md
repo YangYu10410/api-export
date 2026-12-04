@@ -15,8 +15,8 @@
 | `rustc` / `cargo` | 1.100.1（`edition = "2024"`，`wasm32-wasip2` 已安装） |
 | SDK 依赖 | `openidea-plugin` tag `v0.1.57`（`ceb02085`）可拉取、可编译 |
 | `cargo check --all-targets` | 通过，0 warning |
-| `cargo test` | 91 个测试通过，0 失败，0 忽略 |
-| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 452,653 字节（v0.3.6） |
+| `cargo test` | 114 个测试通过，0 失败，0 忽略 |
+| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 470,406 字节（v0.4.1） |
 | 装进 OpenIDEA 手点 6 个命令 | **尚未验证**，需要你在 IDE 里跑一遍 |
 
 首次编译的真实问题只有 4 处（生命周期标注、临时值借用、路径拼接、Javadoc 被跳过），与最初预判的
@@ -88,13 +88,55 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 
 ### 首次配置
 
-1. `Settings › Plugins › API Export` 填 **YAPI 服务器地址**（如 `http://yapi.example.com`），点 Apply。
+设置页按功能拆成 **常规 / 类型结构 / YAPI / Markdown** 四页。
+
+1. `Settings › Plugins › API Export › YAPI` 填 **YAPI 服务器地址**（如 `http://yapi.example.com`），点 Apply。
    ⚠️ 地址填成 `http://` 时，IDE 会单独申请「允许明文 HTTP」权限；填 `https://` 则用另一条权限。这是 IDE 的安全模型，两条都已在 `plugin.toml` 里声明为可选能力。
-2. 点设置页里的 **「设置 YAPI Token」** 按钮（或执行同名命令），粘贴项目私有 token（YAPI 项目页 › 设置 › token）。
+2. 点 `YAPI` 页里的 **「设置 YAPI Token」** 按钮（或执行同名命令），粘贴项目私有 token（YAPI 项目页 › 设置 › token）。
    Token 没设置时，推送/选择导出到 YAPI 会**当场弹输入框**要一个，回车即保存，不用先跑去设置页。
 3. `Ctrl+Alt+E` 会把当前文件的接口载入右侧「API Export」面板：顶部筛选、列表多选、底部还有 Token 输入框
    （没配 Token 时直接在那儿填，点「保存 Token」即可）。面板是 IDE 自己的工具窗口，可以拖动/缩放。
 4. 对某个 Controller 执行推送，成功后提示会给出 YAPI 链接。
+
+### 类型结构配置
+
+`Settings › Plugins › API Export › 类型结构` 里的 `typeShapes` 是一个多行 JSON，用来给项目外或无法解析的类型补字段：
+
+```json
+{
+  "com.acme.common.PageResult": {
+    "fields": [
+      { "name": "pageNo", "type": "int", "desc": "页码" },
+      { "name": "pageSize", "type": "int", "desc": "每页条数" },
+      { "name": "total", "type": "long" },
+      { "name": "records", "type": "T[]" }
+    ]
+  }
+}
+```
+
+- `type` 支持：`string` / `int` / `long` / `number` / `boolean` / `object` / `map` / `T` / `T[]`；`T` / `T[]` 对应当前类型的第一个泛型实参。
+- `object` 可以用 `children` 嵌套字段；`desc` / `required` / `enum` 可选。
+- 匹配顺序：FQN 精确匹配 → 显式/通配 import 能确定的 FQN → 简单名。
+- 合并规则：项目内已解析字段、第三方分页内置字段都会保留；用户配置同名字段覆盖，新字段追加。比如只给 `Page` 配 `pageNo`，`content` 和元素字段仍然保留。
+- 外部自定义分页类型没有内置字段：配置里要用 `records: T[]` / `content: T[]` 指定元素字段，否则只会有你配置的字段。
+- 外部父类：给 `BasePage` 配了字段后，`class MyPage extends BasePage` 会把配置字段合并进子类。
+- 请求参数：外部 `PageQuery` / `Pageable` 等作为无注解 / `@ModelAttribute` / `@RequestBody` 参数时使用配置字段；`@RequestParam` 修饰的复合对象仍按单个参数处理。
+- 配置非法：Output 里记 warning，回退到内置/普通解析，不会让整次导出失败。
+
+例如给 Spring Data `Pageable` 补请求参数：
+
+```json
+{
+  "org.springframework.data.domain.Pageable": {
+    "fields": [
+      { "name": "page", "type": "int", "desc": "页码（0 起）" },
+      { "name": "size", "type": "int", "desc": "每页条数" },
+      { "name": "sort", "type": "string", "desc": "排序，如 field,asc" }
+    ]
+  }
+}
+```
 
 ## 能力与权限
 
@@ -118,8 +160,15 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 - 类型解析按 Java 作用域规则：完整名 → 显式 import → 同包 → 通配 import → 简单名。
   显式 import 指向项目外的类（例如 Spring Data 的 `Page`）**不会再退回项目内的同名类**；
   只剩简单名且有多个同名候选时不猜，退化成 `object`。
-- 第三方分页容器（`Page` / `Slice` / `IPage` / `PageImpl` / `Window`）按「一页 = 一个数组」输出 `T[]` ——
-  它们不在项目源码里，拿不到真实字段名（Spring Data `Page` 真实 JSON 是 `content` / `totalElements` 那一套）。
+- 第三方分页容器按约定 JSON 形态输出：
+  - Spring Data `Page` / `PageImpl`：`content` + `totalElements` / `totalPages` / `number` / `size` / `numberOfElements` / `first` / `last` / `empty`
+  - Spring Data `Slice`：`content` + `number` / `size` / `numberOfElements` / `first` / `last` / `hasNext` / `hasPrevious`
+  - MyBatis-Plus `IPage` / `Page`：`records` + `total` / `size` / `current` / `pages`
+  - `Window` 仍按 `T[]`
+  这些字段名是约定形态，不是从 JAR 解析出来的；目前只输出顶层分页元数据，不展开 `pageable` / `sort`。
+  `Page` 同名：按 import / 包名区分 Spring Data 与 MyBatis-Plus；没有 import 线索时按 `T[]`。
+  这些内置结构可以用「类型结构」配置补充/覆盖；用户配置按字段名合并，不会丢掉 `content` / `records` 里的元素字段。
+- Controller 参数是 Spring Data `Pageable` 时，内置不会输出 `page` / `size` / `sort`；可以在「类型结构」里给 `org.springframework.data.domain.Pageable` 配置字段。
 - **索引预算 64 MiB**：全项目导出会扫一遍项目里所有 `.java` 自建类型索引（IDE 不提供类型系统）。
   源码总量超过 64 MiB 就截断，并在 Output 与通知里说明，被截断没覆盖到的类型退化成 `object`。
   「当前 Controller」不走全量扫描，只读依赖闭包（≤1000 文件），不受这条预算限制。
@@ -139,6 +188,7 @@ src/
 ├── java/             # 扫描器、Javadoc、解析器、全局索引
 ├── spring.rs         # 注解 → ApiDoc
 ├── resolve.rs        # 泛型/继承/深度/循环
+├── type_shape.rs     # 第三方分页容器的约定形态
 ├── schema.rs         # 字段树 → 表格 / demo / JSON Schema
 ├── markdown.rs       # ApiDoc → Markdown
 └── yapi.rs           # YAPI 客户端与请求体
@@ -148,10 +198,16 @@ tests/
 ├── java_parse.rs
 ├── spring_map.rs
 ├── markdown_golden.rs
+├── settings_schema.rs
 └── yapi_flow.rs
 docs/
 ├── PLAN.md           # 方案与里程碑
 └── SPEC.md           # 行为契约（解析规则 / 输出格式 / YAPI 接口）
+settings/
+├── general.schema.json
+├── type-shapes.schema.json
+├── yapi.schema.json
+└── markdown.schema.json
 ```
 
 ## 不开 IDE 排查

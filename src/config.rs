@@ -23,6 +23,8 @@ pub struct Config {
     pub open_after_export: bool,
     pub max_depth: usize,
     pub controller_annotations: Vec<String>,
+    /// 用户配置的类型结构 JSON（`typeShapes` 设置项原文）。
+    pub type_shapes: String,
 }
 
 impl Default for Config {
@@ -34,6 +36,7 @@ impl Default for Config {
             open_after_export: true,
             max_depth: DEFAULT_MAX_DEPTH,
             controller_annotations: default_annotations(),
+            type_shapes: String::new(),
         }
     }
 }
@@ -65,6 +68,7 @@ impl Config {
                 );
                 if parsed.is_empty() { default.controller_annotations } else { parsed }
             },
+            type_shapes: host::setting_string("typeShapes").unwrap_or_default(),
         }
     }
 }

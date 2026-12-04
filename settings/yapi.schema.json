@@ -1,0 +1,16 @@
+{
+  "properties": {
+    "yapiServer": {
+      "type": "string",
+      "title": "YAPI 服务器地址",
+      "description": "例如 https://yapi.example.com 或 http://yapi.example.com:3000。改完点 Apply 后，IDE 会为此地址申请网络权限。",
+      "default": ""
+    },
+    "yapiSwitchNotice": {
+      "type": "boolean",
+      "title": "推送时通知项目成员",
+      "description": "对应 YAPI 的 switch_notice 字段。",
+      "default": true
+    }
+  }
+}

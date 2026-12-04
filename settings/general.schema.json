@@ -1,0 +1,16 @@
+{
+  "properties": {
+    "controllerAnnotations": {
+      "type": "string",
+      "title": "Controller 注解（逗号分隔）",
+      "description": "默认识别 @RestController 与 @Controller；如果项目里有自定义组合注解，在这里追加。",
+      "default": "@RestController,@Controller"
+    },
+    "maxDepth": {
+      "type": "integer",
+      "title": "字段展开深度上限",
+      "description": "超过该深度的嵌套对象只输出为 object。",
+      "default": 10
+    }
+  }
+}

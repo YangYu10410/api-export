@@ -6,6 +6,7 @@ use crate::java::parser::{ClassInfo, MethodDecl, ParamDecl};
 use crate::java::TypeIndex;
 use crate::model::{Annotation, ApiDoc, Field, HttpMethod, Param, TypeRef};
 use crate::resolve::{is_file_type, is_simple_type, Resolver, DEFAULT_REQUIRED_ANNOTATIONS};
+use crate::type_shape::TypeShapes;
 
 /// 识别为映射注解的简单名。
 const MAPPING_ANNOTATIONS: [&str; 6] =
@@ -29,11 +30,17 @@ pub struct SpringOptions {
     /// 识别为 Controller 的注解（简单名，不含 `@`）。
     pub controller_annotations: Vec<String>,
     pub max_depth: usize,
+    /// 用户配置的类型结构（`typeShapes`）。
+    pub type_shapes: TypeShapes,
 }
 
 impl Default for SpringOptions {
     fn default() -> Self {
-        SpringOptions { controller_annotations: vec!["RestController".to_string(), "Controller".to_string()], max_depth: 10 }
+        SpringOptions {
+            controller_annotations: vec!["RestController".to_string(), "Controller".to_string()],
+            max_depth: 10,
+            type_shapes: TypeShapes::default(),
+        }
     }
 }
 
@@ -45,7 +52,11 @@ pub struct Spring<'a> {
 
 impl<'a> Spring<'a> {
     pub fn new(index: &'a TypeIndex, options: &'a SpringOptions) -> Self {
-        Spring { index, options, resolver: Resolver::new(index, options.max_depth) }
+        Spring {
+            index,
+            options,
+            resolver: Resolver::with_shapes(index, options.max_depth, options.type_shapes.clone()),
+        }
     }
 
     pub fn is_controller(&self, class: &ClassInfo) -> bool {
@@ -621,5 +632,43 @@ public class Ctl implements Api {
         let docs = spring.collect(class);
         assert_eq!(docs.len(), 1);
         assert_eq!(docs[0].path, "/api/users");
+    }
+
+    #[test]
+    fn external_page_query_uses_user_shape_for_query_params() {
+        let sources = vec![(
+            "/p/com/acme/web/Ctl.java".to_string(),
+            r#"
+package com.acme.web;
+
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+public class Ctl {
+    @GetMapping("/list")
+    public String list(com.acme.common.PageQuery query) { return null; }
+}
+"#
+            .to_string(),
+        )];
+        let (type_shapes, warnings) = TypeShapes::parse(
+            r#"{
+              "com.acme.common.PageQuery": {
+                "fields": [
+                  { "name": "pageNo", "type": "int" },
+                  { "name": "pageSize", "type": "int" }
+                ]
+              }
+            }"#,
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        let index = TypeIndex::build_from_sources(&sources);
+        let options = SpringOptions { type_shapes, ..SpringOptions::default() };
+        let spring = Spring::new(&index, &options);
+        let class = index.by_fqn("com.acme.web.Ctl").unwrap();
+        let docs = spring.collect(class);
+        let names: Vec<&str> = docs[0].query.iter().map(|param| param.name.as_str()).collect();
+        assert_eq!(names, vec!["pageNo", "pageSize"]);
     }
 }

@@ -91,6 +91,8 @@ fn reuses_existing_category_and_saves_every_endpoint() {
 fn creates_the_missing_category_before_saving() {
     let fake = Fake::new(vec![
         r#"{"errcode":0,"errmsg":"成功","data":{"_id":42,"cat":[]}}"#,
+        // token 调 project/get 时 cat 为空，插件会用 id 再查一次。
+        r#"{"errcode":0,"errmsg":"成功","data":{"_id":42,"cat":[]}}"#,
         r#"{"errcode":0,"errmsg":"成功","data":{"_id":99}}"#,
     ]);
     let client = Client::new("http://yapi.local/", "token", false, &fake);
@@ -99,7 +101,8 @@ fn creates_the_missing_category_before_saving() {
     assert_eq!(catid, "99");
 
     let urls = fake.urls();
-    assert!(urls[1].ends_with("/api/interface/add_cat"));
+    assert!(urls[1].contains("/api/project/get?id=42"));
+    assert!(urls[2].ends_with("/api/interface/add_cat"));
     let body = &fake.bodies()[0];
     assert_eq!(body["name"], "UserController");
     assert_eq!(body["project_id"], "42");
@@ -108,7 +111,7 @@ fn creates_the_missing_category_before_saving() {
     // 第二次不会再创建
     let catid = client.ensure_cat(&mut project, "UserController", "用户接口").unwrap();
     assert_eq!(catid, "99");
-    assert_eq!(fake.urls().len(), 2);
+    assert_eq!(fake.urls().len(), 3);
 }
 
 #[test]

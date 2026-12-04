@@ -5,8 +5,9 @@
 ## 0. 当前状态（2026-12）
 
 - **已验证：编译、测试、wasm 打包全部通过。** 环境 rustc/cargo 1.100.1；SDK `openidea-plugin` tag `v0.1.57`（`ceb02085`）。
-- `cargo check --all-targets` 0 warning；`cargo test` **91 passed / 0 failed / 0 ignored**；
-  `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（452,653 字节，组件头 `0d 00 01 00`）。
+- `cargo check --all-targets` 0 warning；`cargo test` **114 passed / 0 failed / 0 ignored**；
+  `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（470,406 字节，组件头 `0d 00 01 00`）。
+- 0.4.1：第三方分页容器改为约定形态（Spring Data `Page` / `Slice`、MyBatis-Plus `IPage` / `Page`）；新增「类型结构」`typeShapes` 配置，可补外部/父类/请求参数的字段；修复 YAPI 分类列表为空导致重复创建同名分类；设置页拆分为常规 / 类型结构 / YAPI / Markdown。
 - **仍未验证**：把插件装进 OpenIDEA，手点 6 个命令（M1 的后半段）、真实项目手测（M6）。
 
 ### 首次编译实际遇到的问题（已修，留档）
@@ -171,8 +172,8 @@ JSON Schema 数组元素丢枚举值、同一文件多个 Controller 时只导�
 - [x] `cargo check` 通过（首个里程碑的**唯一**硬门槛）
 
 ### M1 — 骨架可装
-- [x] `cargo build --release --target wasm32-wasip2` 产出 wasm（`dist/plugin.wasm`，452,653 字节）
-- [ ] `plugin.toml` / `settings.schema.json` 通过 IDE 的安装校验（`Install Plugin from Disk…` 或 `openidea-plugin check`）
+- [x] `cargo build --release --target wasm32-wasip2` 产出 wasm（`dist/plugin.wasm`，470,406 字节）
+- [ ] `plugin.toml` / `settings/*.schema.json` 通过 IDE 的安装校验（`Install Plugin from Disk…` 或 `openidea-plugin check`）
 - [ ] 6 个命令在 Find Action 里可见、可执行（返回占位提示也算通过）
 
 ### M2 — Java 解析
@@ -230,7 +231,7 @@ JSON Schema 数组元素丢枚举值、同一文件多个 Controller 时只导�
 ## 9. 交付物
 
 - 可编译的 Rust crate（`cdylib` + `rlib`）
-- `plugin.toml` / `settings.schema.json` / `icon.svg`
+- `plugin.toml` / `settings/*.schema.json` / `icon.svg`
 - `docs/PLAN.md`（本文）、`docs/SPEC.md`（行为契约）
 - 测试与 fixture
 - 一份"已验证/未验证"清单

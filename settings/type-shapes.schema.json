@@ -1,0 +1,11 @@
+{
+  "properties": {
+    "typeShapes": {
+      "type": "string",
+      "multiline": true,
+      "title": "自定义类型结构（JSON）",
+      "description": "为项目外或无法解析的类型补充字段；对已解析的类型按字段名合并，用户配置优先。示例见 README。",
+      "default": ""
+    }
+  }
+}

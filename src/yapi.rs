@@ -105,14 +105,24 @@ impl<'a> Client<'a> {
         let data = value.get("data").cloned().unwrap_or(Value::Null);
 
         let id = data.get("_id").map(value_to_string).unwrap_or_default();
-        let mut cats = Vec::new();
-        if let Some(list) = data.get("cat").and_then(Value::as_array) {
-            for item in list {
-                if let Some(name) = item.get("name").and_then(Value::as_str) {
-                    cats.push(Cat { id: item.get("_id").map(value_to_string).unwrap_or_default(), name: name.to_string() });
-                }
+        let mut cats = parse_cats(&data);
+
+        // YAPI 的 project/get 用 token 认证时，controller 只用 params.id 查分类列表；
+        // token 调用没有 params.id，所以 data.cat 会返回空数组。拿到项目 id 后再用
+        // id 查一次，才能复用已有分类，避免每次推送都新建同名分类。
+        if cats.is_empty() && !id.is_empty() {
+            let url = format!(
+                "{}/api/project/get?id={}&token={}",
+                self.server,
+                encode_component(&id),
+                encode_component(&self.token)
+            );
+            let value = self.check(self.transport.send(&Request::get(url))?)?;
+            if let Some(data) = value.get("data") {
+                cats = parse_cats(data);
             }
         }
+
         Ok(Project { id, cats })
     }
 
@@ -316,6 +326,18 @@ fn escape_html(raw: &str) -> String {
     out
 }
 
+fn parse_cats(data: &Value) -> Vec<Cat> {
+    let mut cats = Vec::new();
+    if let Some(list) = data.get("cat").and_then(Value::as_array) {
+        for item in list {
+            if let Some(name) = item.get("name").and_then(Value::as_str) {
+                cats.push(Cat { id: item.get("_id").map(value_to_string).unwrap_or_default(), name: name.to_string() });
+            }
+        }
+    }
+    cats
+}
+
 fn value_to_string(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -406,6 +428,22 @@ mod tests {
         assert_eq!(project.id, "42");
         assert_eq!(project.cats, vec![Cat { id: "7".into(), name: "用户".into() }]);
         assert_eq!(transport.requests.borrow()[0].url, "http://yapi.local/api/project/get?token=tok");
+    }
+
+    #[test]
+    fn refetches_categories_with_project_id_when_token_response_has_no_cat() {
+        let transport = FakeTransport::new(vec![
+            ok(r#"{"errcode":0,"errmsg":"成功","data":{"_id":42,"cat":[]}}"#),
+            ok(r#"{"errcode":0,"errmsg":"成功","data":{"_id":42,"cat":[{"_id":7,"name":"用户"}]}}"#),
+        ]);
+        let client = Client::new("http://yapi.local", "a b", true, &transport);
+        let project = client.project().unwrap();
+
+        assert_eq!(project.id, "42");
+        assert_eq!(project.cats, vec![Cat { id: "7".into(), name: "用户".into() }]);
+        let requests = transport.requests.borrow();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1].url, "http://yapi.local/api/project/get?id=42&token=a%20b");
     }
 
     #[test]

@@ -12,6 +12,7 @@ use crate::java::index::Hit;
 use crate::java::parser::{ClassInfo, ClassKind, FieldDecl};
 use crate::java::TypeIndex;
 use crate::model::{Field, Kind, TypeArg, TypeRef};
+use crate::type_shape::{self, TypeShapes};
 
 /// 类型参数到具体类型的映射：`Page<User>` 展开 `T` 字段时用。
 pub type Subst = HashMap<String, TypeRef>;
@@ -23,14 +24,20 @@ pub struct Resolver<'a> {
     pub index: &'a TypeIndex,
     pub max_depth: usize,
     pub required_annotations: Vec<String>,
+    shapes: TypeShapes,
 }
 
 impl<'a> Resolver<'a> {
     pub fn new(index: &'a TypeIndex, max_depth: usize) -> Self {
+        Self::with_shapes(index, max_depth, TypeShapes::default())
+    }
+
+    pub fn with_shapes(index: &'a TypeIndex, max_depth: usize, shapes: TypeShapes) -> Self {
         Resolver {
             index,
             max_depth: max_depth.max(1),
             required_annotations: DEFAULT_REQUIRED_ANNOTATIONS.iter().map(|s| s.to_string()).collect(),
+            shapes,
         }
     }
 
@@ -43,6 +50,15 @@ impl<'a> Resolver<'a> {
     pub fn fields_of(&self, ty: &TypeRef, from: &ClassInfo) -> Vec<Field> {
         let built = self.build(ty, from);
         built.children
+    }
+
+    /// 构造泛型实参的字段树；用户配置里的 `T` / `T[]` 用它。
+    fn element_of(&self, ty: &TypeRef, from: &ClassInfo, depth: usize, stack: &mut Vec<String>) -> Field {
+        ty.args
+            .first()
+            .and_then(TypeArg::as_type)
+            .map(|element| self.build_named("", element, from, &Subst::new(), depth, stack))
+            .unwrap_or_else(|| Field::new("", Kind::Unknown))
     }
 
     fn build_named(
@@ -150,15 +166,26 @@ impl<'a> Resolver<'a> {
             return field;
         }
 
-        // 第三方库的分页容器（Spring Data / MyBatis-Plus 等）：项目里没有它的源码，
-        // 但按惯例「一页 = 一个数组」。退化成元素数组，比拿一个同名类的字段硬凑有用。
-        if is_pagination(&simple) {
-            if let Some(element) = ty.args.first().and_then(TypeArg::as_type) {
-                let built = self.build_named("", element, from, &Subst::new(), depth, stack);
-                let mut field = Field::new(name, Kind::Array(Box::new(built.kind.clone())));
-                field.children = built.children;
-                field.enum_values = built.enum_values;
-                return field;
+        // 第三方分页容器 + 用户配置的外部类型。
+        let builtin = type_shape::detect(&ty, from);
+        let user_matched = self.shapes.has_match(&ty, from);
+        if builtin.is_some() || user_matched {
+            let element = self.element_of(&ty, from, depth, stack);
+            let user_fields =
+                if user_matched { self.shapes.build_matched(&ty, from, &element) } else { None };
+
+            match (builtin, user_fields) {
+                (Some(shape), Some(user_fields)) => {
+                    if shape == type_shape::TypeShape::ElementArray {
+                        return Field::object(name, user_fields);
+                    }
+                    let mut field = type_shape::build(shape, name, &element);
+                    field.children = type_shape::merge_fields(field.children, user_fields);
+                    return field;
+                }
+                (Some(shape), None) => return type_shape::build(shape, name, &element),
+                (None, Some(user_fields)) => return Field::object(name, user_fields),
+                (None, None) => {}
             }
         }
 
@@ -198,7 +225,16 @@ impl<'a> Resolver<'a> {
 
         for parent_ref in &class.extends {
             let parent_ty = substitute(parent_ref, subst);
-            let Some(parent) = self.index.find(&parent_ty, Some(class)) else { continue };
+            let Some(parent) = self.index.find(&parent_ty, Some(class)) else {
+                // 外部父类没有源码，但用户可以为它配置字段。
+                if self.shapes.has_match(&parent_ty, class) {
+                    let element = self.element_of(&parent_ty, class, depth, stack);
+                    if let Some(extra) = self.shapes.build_matched(&parent_ty, class, &element) {
+                        out.extend(extra);
+                    }
+                }
+                continue;
+            };
             if parent.fqn == class.fqn || stack.iter().any(|fqn| *fqn == parent.fqn) {
                 continue;
             }
@@ -238,6 +274,17 @@ impl<'a> Resolver<'a> {
             }
         }
         deduped.reverse();
+
+        // 项目内类的用户配置：按字段名合并，用户字段覆盖同名，其他解析字段保留。
+        let element = class
+            .type_params
+            .first()
+            .and_then(|param| subst.get(param))
+            .map(|ty| self.build_named("", ty, class, &Subst::new(), depth, stack))
+            .unwrap_or_else(|| Field::new("", Kind::Unknown));
+        if let Some(extra) = self.shapes.build_matched_for_class(&class.fqn, &class.simple, &element) {
+            return type_shape::merge_fields(deduped, extra);
+        }
         deduped
     }
 }
@@ -309,11 +356,6 @@ fn unwrappable(simple: &str) -> bool {
         "ResponseEntity" | "HttpEntity" | "RequestEntity" | "DeferredResult" | "Callable" | "Mono"
             | "CompletionStage" | "CompletableFuture" | "WebAsyncTask"
     )
-}
-
-/// 第三方库的分页容器：项目里没有源码，按「一页 = 一个数组」处理。
-fn is_pagination(simple: &str) -> bool {
-    matches!(simple, "Page" | "PageImpl" | "Slice" | "IPage" | "Window")
 }
 
 /// 参数类型是否是简单类型（不含泛型集合/自定义类）。
@@ -517,7 +559,7 @@ class Page<T> {
     }
 
     #[test]
-    fn external_page_expands_to_an_array_of_its_type_argument() {
+    fn external_page_uses_spring_shape_not_the_project_page() {
         // 项目里恰好也有一个同名 Page，但 Ctl 显式 import 的是 Spring Data 的 Page。
         // 这种情况必须按「外部泛型容器」处理，不能拿项目内那个 Page 的字段硬凑。
         let sources = vec![
@@ -548,8 +590,13 @@ public class Ctl {
         let ty = TypeRef { name: "Page".into(), args: vec![TypeArg::Type(TypeRef::named("Item"))], dims: 0 };
 
         let built = resolver.build(&ty, ctl);
-        assert_eq!(built.kind.label(), "object[]", "外部 Page<T> 应按元素数组输出");
-        assert_eq!(built.children[0].name, "sku");
+        assert_eq!(built.kind.label(), "object", "外部 Page<T> 应按 Spring Data 的分页对象输出");
+        assert!(built.children.iter().any(|field| field.name == "content"));
+        assert!(built.children.iter().any(|field| field.name == "totalElements"));
+        assert!(!built.children.iter().any(|field| field.name == "total"), "不能退回项目内同名 Page");
+        let content = built.children.iter().find(|field| field.name == "content").unwrap();
+        assert_eq!(content.kind.label(), "object[]");
+        assert_eq!(content.children[0].name, "sku");
     }
 
     #[test]
@@ -615,5 +662,320 @@ public record UserRecord(long id, String name) {}
         let marker = tree.children.iter().find(|f| f.name == "marker").unwrap();
         assert_eq!(marker.kind, Kind::Object);
         assert!(marker.children.is_empty(), "接口字段不展开");
+    }
+
+    #[test]
+    fn maps_spring_data_page_to_paging_fields() {
+        let sources = vec![(
+            "/p/com/acme/Ctl.java".to_string(),
+            r#"
+package com.acme;
+import org.springframework.data.domain.Page;
+public class Ctl {
+    private Page<User> users;
+}
+class User { private long id; private String name; }
+"#
+            .to_string(),
+        )];
+        let index = TypeIndex::build_from_sources(&sources);
+        let ctl = index.by_fqn("com.acme.Ctl").unwrap();
+        let resolver = Resolver::new(&index, 10);
+        let ty = TypeRef {
+            name: "Page".into(),
+            args: vec![TypeArg::Type(TypeRef::named("User"))],
+            dims: 0,
+        };
+        let page = resolver.build(&ty, ctl);
+        assert_eq!(page.kind, Kind::Object);
+        let names: Vec<&str> = page.children.iter().map(|field| field.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "content",
+                "totalElements",
+                "totalPages",
+                "number",
+                "size",
+                "numberOfElements",
+                "first",
+                "last",
+                "empty",
+            ]
+        );
+        let content = page.children.iter().find(|field| field.name == "content").unwrap();
+        assert_eq!(content.kind.label(), "object[]");
+        assert_eq!(content.children[0].name, "id");
+    }
+
+    #[test]
+    fn maps_spring_data_slice_to_paging_fields() {
+        let sources = vec![(
+            "/p/com/acme/Ctl.java".to_string(),
+            r#"
+package com.acme;
+import org.springframework.data.domain.Slice;
+public class Ctl {
+    private Slice<User> users;
+}
+class User { private long id; }
+"#
+            .to_string(),
+        )];
+        let index = TypeIndex::build_from_sources(&sources);
+        let ctl = index.by_fqn("com.acme.Ctl").unwrap();
+        let resolver = Resolver::new(&index, 10);
+        let ty = TypeRef {
+            name: "Slice".into(),
+            args: vec![TypeArg::Type(TypeRef::named("User"))],
+            dims: 0,
+        };
+        let slice = resolver.build(&ty, ctl);
+        let names: Vec<&str> = slice.children.iter().map(|field| field.name.as_str()).collect();
+        assert!(names.contains(&"content"));
+        assert!(names.contains(&"hasNext"));
+        assert!(!names.contains(&"totalElements"));
+    }
+
+    #[test]
+    fn maps_mybatis_page_to_paging_fields() {
+        let sources = vec![(
+            "/p/com/acme/Ctl.java".to_string(),
+            r#"
+package com.acme;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+public class Ctl {
+    private Page<User> users;
+}
+class User { private long id; }
+"#
+            .to_string(),
+        )];
+        let index = TypeIndex::build_from_sources(&sources);
+        let ctl = index.by_fqn("com.acme.Ctl").unwrap();
+        let resolver = Resolver::new(&index, 10);
+        let ty = TypeRef {
+            name: "Page".into(),
+            args: vec![TypeArg::Type(TypeRef::named("User"))],
+            dims: 0,
+        };
+        let page = resolver.build(&ty, ctl);
+        let names: Vec<&str> = page.children.iter().map(|field| field.name.as_str()).collect();
+        assert_eq!(names, vec!["records", "total", "size", "current", "pages"]);
+        assert_eq!(page.children[0].kind.label(), "object[]");
+    }
+
+    #[test]
+    fn ambiguous_page_keeps_array_fallback() {
+        let sources = vec![(
+            "/p/com/acme/Ctl.java".to_string(),
+            r#"
+package com.acme;
+public class Ctl {
+    private Page<User> users;
+}
+class User { private long id; }
+"#
+            .to_string(),
+        )];
+        let index = TypeIndex::build_from_sources(&sources);
+        let ctl = index.by_fqn("com.acme.Ctl").unwrap();
+        let resolver = Resolver::new(&index, 10);
+        let ty = TypeRef {
+            name: "Page".into(),
+            args: vec![TypeArg::Type(TypeRef::named("User"))],
+            dims: 0,
+        };
+        let page = resolver.build(&ty, ctl);
+        assert_eq!(page.kind.label(), "object[]");
+        assert_eq!(page.children[0].name, "id");
+    }
+
+    #[test]
+    fn window_keeps_array_fallback() {
+        let sources = vec![(
+            "/p/com/acme/Ctl.java".to_string(),
+            r#"
+package com.acme;
+import org.springframework.data.domain.Window;
+public class Ctl {
+    private Window<User> users;
+}
+class User { private long id; }
+"#
+            .to_string(),
+        )];
+        let index = TypeIndex::build_from_sources(&sources);
+        let ctl = index.by_fqn("com.acme.Ctl").unwrap();
+        let resolver = Resolver::new(&index, 10);
+        let ty = TypeRef {
+            name: "Window".into(),
+            args: vec![TypeArg::Type(TypeRef::named("User"))],
+            dims: 0,
+        };
+        let window = resolver.build(&ty, ctl);
+        assert_eq!(window.kind.label(), "object[]");
+        assert_eq!(window.children[0].name, "id");
+    }
+
+    fn shapes(raw: &str) -> TypeShapes {
+        let (shapes, warnings) = TypeShapes::parse(raw);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        shapes
+    }
+
+    #[test]
+    fn user_shape_merges_with_parsed_project_fields() {
+        let sources = vec![(
+            "/p/com/acme/PageResult.java".to_string(),
+            r#"
+package com.acme;
+public class PageResult<T> {
+    private long total;
+    private T[] records;
+}
+class User { private long id; }
+"#
+            .to_string(),
+        )];
+        let index = TypeIndex::build_from_sources(&sources);
+        let class = index.by_fqn("com.acme.PageResult").unwrap();
+        let shapes = shapes(
+            r#"{
+              "com.acme.PageResult": {
+                "fields": [
+                  { "name": "pageNo", "type": "int" },
+                  { "name": "pageSize", "type": "int" }
+                ]
+              }
+            }"#,
+        );
+        let resolver = Resolver::with_shapes(&index, 10, shapes);
+        let ty = TypeRef {
+            name: "PageResult".into(),
+            args: vec![TypeArg::Type(TypeRef::named("User"))],
+            dims: 0,
+        };
+        let tree = resolver.build(&ty, class);
+        let names: Vec<&str> = tree.children.iter().map(|field| field.name.as_str()).collect();
+        assert_eq!(names, vec!["total", "records", "pageNo", "pageSize"]);
+
+        let records = tree.children.iter().find(|field| field.name == "records").unwrap();
+        assert_eq!(records.kind.label(), "object[]");
+        assert_eq!(records.children[0].name, "id");
+    }
+
+    #[test]
+    fn user_shape_merges_with_builtin_page_and_keeps_content() {
+        let sources = vec![(
+            "/p/com/acme/Ctl.java".to_string(),
+            r#"
+package com.acme;
+import org.springframework.data.domain.Page;
+public class Ctl {
+    private Page<User> users;
+}
+class User { private long id; }
+"#
+            .to_string(),
+        )];
+        let index = TypeIndex::build_from_sources(&sources);
+        let ctl = index.by_fqn("com.acme.Ctl").unwrap();
+        let shapes = shapes(
+            r#"{
+              "org.springframework.data.domain.Page": {
+                "fields": [
+                  { "name": "totalElements", "type": "int" },
+                  { "name": "pageNo", "type": "int" }
+                ]
+              }
+            }"#,
+        );
+        let resolver = Resolver::with_shapes(&index, 10, shapes);
+        let ty = TypeRef {
+            name: "Page".into(),
+            args: vec![TypeArg::Type(TypeRef::named("User"))],
+            dims: 0,
+        };
+        let page = resolver.build(&ty, ctl);
+        let content = page.children.iter().find(|field| field.name == "content").unwrap();
+        assert_eq!(content.children[0].name, "id");
+        let total = page.children.iter().find(|field| field.name == "totalElements").unwrap();
+        assert_eq!(total.kind, Kind::Int);
+        assert!(page.children.iter().any(|field| field.name == "pageNo"));
+    }
+
+    #[test]
+    fn user_shape_builds_external_custom_page() {
+        let sources = vec![(
+            "/p/com/acme/Ctl.java".to_string(),
+            r#"
+package com.acme;
+public class Ctl {
+    private com.acme.common.CustomPage<User> users;
+}
+class User { private long id; }
+"#
+            .to_string(),
+        )];
+        let index = TypeIndex::build_from_sources(&sources);
+        let ctl = index.by_fqn("com.acme.Ctl").unwrap();
+        let shapes = shapes(
+            r#"{
+              "com.acme.common.CustomPage": {
+                "fields": [
+                  { "name": "records", "type": "T[]" },
+                  { "name": "total", "type": "long" }
+                ]
+              }
+            }"#,
+        );
+        let resolver = Resolver::with_shapes(&index, 10, shapes);
+        let ty = TypeRef {
+            name: "com.acme.common.CustomPage".into(),
+            args: vec![TypeArg::Type(TypeRef::named("User"))],
+            dims: 0,
+        };
+        let page = resolver.build(&ty, ctl);
+        let names: Vec<&str> = page.children.iter().map(|field| field.name.as_str()).collect();
+        assert_eq!(names, vec!["records", "total"]);
+        assert_eq!(page.children[0].children[0].name, "id");
+    }
+
+    #[test]
+    fn user_shape_supplies_external_parent_fields() {
+        let sources = vec![(
+            "/p/com/acme/MyPage.java".to_string(),
+            r#"
+package com.acme;
+import com.acme.common.BasePage;
+public class MyPage<T> extends BasePage<T> {
+    private String extra;
+}
+class User { private long id; }
+"#
+            .to_string(),
+        )];
+        let index = TypeIndex::build_from_sources(&sources);
+        let class = index.by_fqn("com.acme.MyPage").unwrap();
+        let shapes = shapes(
+            r#"{
+              "com.acme.common.BasePage": {
+                "fields": [
+                  { "name": "pageNo", "type": "int" },
+                  { "name": "pageSize", "type": "int" }
+                ]
+              }
+            }"#,
+        );
+        let resolver = Resolver::with_shapes(&index, 10, shapes);
+        let ty = TypeRef {
+            name: "MyPage".into(),
+            args: vec![TypeArg::Type(TypeRef::named("User"))],
+            dims: 0,
+        };
+        let page = resolver.build(&ty, class);
+        let names: Vec<&str> = page.children.iter().map(|field| field.name.as_str()).collect();
+        assert_eq!(names, vec!["pageNo", "pageSize", "extra"]);
     }
 }
