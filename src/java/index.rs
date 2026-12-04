@@ -154,17 +154,36 @@ impl TypeIndex {
         }
     }
 
-    /// 父类链（含自身），最多 32 层；用于找类上的注解与继承字段。
+    /// 父类/接口链（含自身），最多 32 层；用于找类上的注解与继承字段。
+    ///
+    /// 顺序是自身 → superclass 链 → implements 的接口。Java 的接口可以多继承，
+    /// 所以这里用显式栈 + visited，而不是只跟 `extends.first()`。
     pub fn class_chain<'a>(&'a self, class: &'a ClassInfo) -> Vec<&'a ClassInfo> {
         let mut chain: Vec<&ClassInfo> = Vec::new();
-        let mut current: Option<&ClassInfo> = Some(class);
-        while let Some(node) = current {
-            if chain.len() >= 32 || chain.iter().any(|c| std::ptr::eq(*c, node)) {
+        let mut pending: Vec<&ClassInfo> = vec![class];
+
+        while let Some(node) = pending.pop() {
+            if chain.len() >= 32 {
                 break;
             }
+            if chain.iter().any(|found| std::ptr::eq(*found, node)) {
+                continue;
+            }
             chain.push(node);
-            current = node.extends.first().and_then(|ty| self.find(ty, Some(node)));
+
+            // 栈后进先出：先压接口、再压父类，保证父类先于接口被访问。
+            for ty in node.implements.iter().rev() {
+                if let Some(parent) = self.find(ty, Some(node)) {
+                    pending.push(parent);
+                }
+            }
+            for ty in node.extends.iter().rev() {
+                if let Some(parent) = self.find(ty, Some(node)) {
+                    pending.push(parent);
+                }
+            }
         }
+
         chain
     }
 
@@ -310,5 +329,24 @@ public class UserDTO { private String name; }
             index.resolve(&TypeRef::named("User"), Some(ctl)),
             Hit::Exact(class) if class.fqn == "com.acme.dto.User"
         ));
+    }
+
+    #[test]
+    fn class_chain_follows_implemented_interfaces() {
+        let sources = vec![
+            (
+                "/p/com/acme/Api.java".to_string(),
+                "package com.acme;\n@RestController\npublic interface Api {}\n".to_string(),
+            ),
+            (
+                "/p/com/acme/Ctl.java".to_string(),
+                "package com.acme;\npublic class Ctl implements Api {}\n".to_string(),
+            ),
+        ];
+        let index = TypeIndex::build_from_sources(&sources);
+        let ctl = index.by_fqn("com.acme.Ctl").unwrap();
+        assert!(index.has_annotation_in_chain(ctl, "RestController"));
+        let chain: Vec<&str> = index.class_chain(ctl).iter().map(|c| c.simple.as_str()).collect();
+        assert_eq!(chain, vec!["Ctl", "Api"]);
     }
 }

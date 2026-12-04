@@ -5,8 +5,8 @@
 ## 0. 当前状态（2026-12）
 
 - **已验证：编译、测试、wasm 打包全部通过。** 环境 rustc/cargo 1.100.1；SDK `openidea-plugin` tag `v0.1.57`（`ceb02085`）。
-- `cargo check --all-targets` 0 warning；`cargo test` **78 passed / 0 failed / 0 ignored**；
-  `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（392,216 字节，组件头 `0d 00 01 00`）。
+- `cargo check --all-targets` 0 warning；`cargo test` **91 passed / 0 failed / 0 ignored**；
+  `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（452,653 字节，组件头 `0d 00 01 00`）。
 - **仍未验证**：把插件装进 OpenIDEA，手点 6 个命令（M1 的后半段）、真实项目手测（M6）。
 
 ### 首次编译实际遇到的问题（已修，留档）
@@ -56,7 +56,8 @@ JSON Schema 数组元素丢枚举值、同一文件多个 Controller 时只导�
 1. `begin_task` 提到 `analyze` 之前，`&Task` 一路传下去（`export_markdown` / `push_yapi` 各开一次）；
 2. 读取阶段每 32 个文件、展开字段树阶段每 16 个 Controller 调一次 `task.report`——
    既驱动进度条，也给本次调用续 fuel；
-3. 加 `INDEX_BUDGET_BYTES = 16 MiB` 硬上限：超出即截断，并在 Output 与通知里写明，
+3. 最初加 `INDEX_BUDGET_BYTES = 16 MiB` 硬上限；后来全项目预算调到 64 MiB
+   （当前值见 `src/lib.rs`），超出即截断，并在 Output 与通知里写明，
    宁可少索引（未覆盖类型退化成 `object`）也不让整次调用被 kill；
 4. `push_yapi` 的 server / token 校验提到索引之前，缺配置时立刻失败，不白扫一遍项目。
 
@@ -170,7 +171,7 @@ JSON Schema 数组元素丢枚举值、同一文件多个 Controller 时只导�
 - [x] `cargo check` 通过（首个里程碑的**唯一**硬门槛）
 
 ### M1 — 骨架可装
-- [x] `cargo build --release --target wasm32-wasip2` 产出 wasm（`dist/plugin.wasm`，392,216 字节）
+- [x] `cargo build --release --target wasm32-wasip2` 产出 wasm（`dist/plugin.wasm`，452,653 字节）
 - [ ] `plugin.toml` / `settings.schema.json` 通过 IDE 的安装校验（`Install Plugin from Disk…` 或 `openidea-plugin check`）
 - [ ] 6 个命令在 Find Action 里可见、可执行（返回占位提示也算通过）
 

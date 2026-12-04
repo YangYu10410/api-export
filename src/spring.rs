@@ -592,4 +592,34 @@ class UserQuery {
         assert_eq!(normalize_path(""), "/");
         assert_eq!(normalize_path("/x/{id}"), "/x/{id}");
     }
+
+    #[test]
+    fn inherits_class_mapping_from_an_interface() {
+        let sources = vec![(
+            "/p/com/acme/web/Ctl.java".to_string(),
+            r#"
+package com.acme.web;
+
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api")
+interface Api {}
+
+public class Ctl implements Api {
+    @GetMapping("/users")
+    public String list() { return null; }
+}
+"#
+            .to_string(),
+        )];
+        let index = TypeIndex::build_from_sources(&sources);
+        let options = SpringOptions::default();
+        let spring = Spring::new(&index, &options);
+        let class = index.by_fqn("com.acme.web.Ctl").unwrap();
+        assert!(spring.is_controller(class));
+        let docs = spring.collect(class);
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].path, "/api/users");
+    }
 }

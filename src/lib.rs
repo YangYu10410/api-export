@@ -137,17 +137,30 @@ fn export_markdown(ctx: &Invocation, scope: Scope) -> Result<Option<String>, Err
     // 所以多 Controller 时不弹输入框，直接全部写进 markdownDir。
     if analysis.groups.len() > 1 {
         let mut written = 0usize;
+        let mut failed = 0usize;
         for (controller, desc, docs) in &analysis.groups {
-            let relative = write_group(&analysis, &root, labels, controller, desc, docs)?;
-            written += 1;
-            log_line(&format!("✓ {relative}（{} 个接口）", docs.len()));
+            match write_group(&analysis, &root, labels, controller, desc, docs) {
+                Ok(relative) => {
+                    written += 1;
+                    log_line(&format!("✓ {relative}（{} 个接口）", docs.len()));
+                }
+                Err(error) => {
+                    failed += 1;
+                    log_line(&format!("✗ {controller}: {error}"));
+                }
+            }
         }
-        let body = format!(
-            "该文件包含 {} 个 Controller，已导出 {written} 个文件到 {}。",
-            analysis.groups.len(),
-            analysis.config.markdown_dir
-        );
-        host::notify(NotificationLevel::Info, "API Export", &body);
+        let body = if failed == 0 {
+            format!(
+                "该文件包含 {} 个 Controller，已导出 {written} 个文件到 {}。",
+                analysis.groups.len(),
+                analysis.config.markdown_dir
+            )
+        } else {
+            format!("{written} 个成功，{failed} 个失败；详情见 Output › API Export。")
+        };
+        let level = if failed == 0 { NotificationLevel::Info } else { NotificationLevel::Warning };
+        host::notify(level, "API Export", &body);
         return Ok(Some(body));
     }
 
@@ -198,6 +211,15 @@ fn write_group(
     Ok(relative)
 }
 
+/// 全项目导出的结果文案：有失败时按 SPEC §5.3 明确写出失败数。
+fn export_summary(written: usize, failed: usize, total: usize, endpoints: usize) -> String {
+    if failed == 0 {
+        format!("共 {total} 个 Controller、{endpoints} 个接口，写入 {written} 个文件。")
+    } else {
+        format!("{written} 个成功，{failed} 个失败；详情见 Output › API Export。")
+    }
+}
+
 fn export_markdown_all(
     analysis: &Analysis,
     root: &str,
@@ -206,6 +228,7 @@ fn export_markdown_all(
 ) -> Result<Option<String>, Error> {
     let total = analysis.groups.len() as u32;
     let mut written = 0usize;
+    let mut failed = 0usize;
     let mut last_target = String::new();
     let mut endpoints = 0usize;
 
@@ -222,7 +245,10 @@ fn export_markdown_all(
                 last_target = config::project_path(root, &relative);
                 log_line(&format!("✓ {relative}（{} 个接口）", docs.len()));
             }
-            Err(error) => log_line(&format!("✗ {controller}: {error}")),
+            Err(error) => {
+                failed += 1;
+                log_line(&format!("✗ {controller}: {error}"));
+            }
         }
     }
 
@@ -231,11 +257,12 @@ fn export_markdown_all(
         task.report(total, Some(total), None);
     }
 
-    let body = format!("共 {total} 个 Controller、{endpoints} 个接口，写入 {written} 个文件。");
-    if written == 1 {
-        announce_file(NotificationLevel::Info, &body, &last_target);
+    let body = export_summary(written, failed, total as usize, endpoints);
+    let level = if failed == 0 { NotificationLevel::Info } else { NotificationLevel::Warning };
+    if failed == 0 && written == 1 {
+        announce_file(level, &body, &last_target);
     } else {
-        host::notify(NotificationLevel::Info, "API Export", &body);
+        host::notify(level, "API Export", &body);
     }
     Ok(Some(body))
 }
@@ -282,6 +309,7 @@ impl ApiExport {
         let labels = labels::Labels::current();
         let root = analysis.project.root()?;
         let mut written = 0usize;
+        let mut write_failed = 0usize;
         let mut endpoints = 0usize;
 
         if matches!(target, "markdown" | "both") {
@@ -292,12 +320,16 @@ impl ApiExport {
                         written += 1;
                         log_line(&format!("✓ {relative}（{} 个接口）", docs.len()));
                     }
-                    Err(error) => log_line(&format!("✗ {controller}: {error}")),
+                    Err(error) => {
+                        write_failed += 1;
+                        log_line(&format!("✗ {controller}: {error}"));
+                    }
                 }
             }
         }
 
         let mut pushed = String::new();
+        let mut push_failed = 0usize;
         let mut last_url = String::new();
         if matches!(target, "yapi" | "both") {
             if analysis.config.yapi_server.is_empty() {
@@ -311,6 +343,7 @@ impl ApiExport {
             if !task.is_cancelled() {
                 task.report(total, Some(total), None);
             }
+            push_failed = outcome.failed;
             last_url = outcome.last_url.clone();
             pushed = if outcome.failed == 0 {
                 format!("推送 {} 个接口", outcome.succeeded)
@@ -326,12 +359,20 @@ impl ApiExport {
         if written > 0 {
             parts.push(format!("写入 {written} 个文件（{endpoints} 个接口）"));
         }
+        if write_failed > 0 {
+            parts.push(format!("{write_failed} 个文件写入失败"));
+        }
         if !pushed.is_empty() {
             parts.push(pushed);
         }
         let message =
             if parts.is_empty() { "没有导出任何内容。".to_string() } else { format!("{}。", parts.join("；")) };
-        announce(NotificationLevel::Info, &message, &last_url);
+        let level = if write_failed > 0 || push_failed > 0 {
+            NotificationLevel::Warning
+        } else {
+            NotificationLevel::Info
+        };
+        announce(level, &message, &last_url);
         Ok(message)
     }
 }
@@ -890,6 +931,12 @@ fn collect_type_names(ty: &TypeRef, out: &mut Vec<String>) {
     let simple = ty.simple_name();
     if !simple.is_empty() && !is_builtin_name(simple) {
         out.push(simple.to_string());
+        // `Outer.Inner` 这种嵌套类：闭包按「简单名.java」找文件，外层类文件也要读。
+        if let Some(outer) = ty.name.split('.').find(|part| part.chars().next().is_some_and(|c| c.is_uppercase())) {
+            if outer != simple {
+                out.push(outer.to_string());
+            }
+        }
     }
     for arg in &ty.args {
         if let Some(inner) = arg.as_type() {
@@ -937,50 +984,6 @@ fn same_file(a: &str, b: &str) -> bool {
     }
     let (a, b) = (normalize_path_text(a), normalize_path_text(b));
     a == b || a.ends_with(&b) || b.ends_with(&a)
-}
-
-fn parent_dir(path: &str) -> &str {
-    match path.rfind('/') {
-        Some(index) => &path[..index],
-        None => "",
-    }
-}
-
-/// 抓 `import a.b.C;` / `import a.b.*;`（只认行首，足够覆盖正常代码）。
-fn imports_of(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        let Some(rest) = line.strip_prefix("import ") else { continue };
-        let rest = rest.trim().trim_end_matches(';').trim();
-        let rest = rest.strip_prefix("static ").unwrap_or(rest);
-        if !rest.is_empty() {
-            out.push(rest.to_string());
-        }
-    }
-    out
-}
-
-/// 把一条 import 解析成候选文件下标。
-fn resolve_import(
-    spec: &str,
-    by_name: &HashMap<String, Vec<usize>>,
-    by_dir: &HashMap<String, Vec<usize>>,
-) -> Vec<usize> {
-    if let Some(base) = spec.strip_suffix(".*") {
-        let suffix = base.replace('.', "/");
-        let needle = format!("/{suffix}");
-        let mut out = Vec::new();
-        for (dir, indexes) in by_dir {
-            if dir == &suffix || dir.ends_with(&needle) {
-                out.extend(indexes.iter().copied());
-            }
-        }
-        out
-    } else {
-        let simple = spec.rsplit('.').next().unwrap_or(spec);
-        by_name.get(&format!("{simple}.java")).cloned().unwrap_or_default()
-    }
 }
 
 // ============================ 与 SDK 的适配 ============================
@@ -1164,5 +1167,20 @@ mod tests {
         assert!(!html.contains("/a</script>"), "数据里的 </script> 必须转义");
         assert!(html.contains("/a<\\/script>"));
         assert!(html.contains("\"m\":\"POST\""), "空名字时用方法+路径兜底");
+    }
+
+    #[test]
+    fn collect_type_names_includes_the_outer_class() {
+        let ty = TypeRef { name: "com.acme.Outer.Inner".into(), args: Vec::new(), dims: 0 };
+        let mut out = Vec::new();
+        collect_type_names(&ty, &mut out);
+        assert!(out.contains(&"Inner".to_string()));
+        assert!(out.contains(&"Outer".to_string()));
+    }
+
+    #[test]
+    fn export_summary_mentions_failures() {
+        assert_eq!(export_summary(3, 0, 3, 10), "共 3 个 Controller、10 个接口，写入 3 个文件。");
+        assert_eq!(export_summary(2, 1, 3, 10), "2 个成功，1 个失败；详情见 Output › API Export。");
     }
 }

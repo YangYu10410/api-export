@@ -125,6 +125,12 @@ impl<'a> Resolver<'a> {
                 field.desc = desc;
                 return field;
             }
+            // 接口只描述行为，字段（常量）不属于 JSON 结构；按 SPEC §2.2 不展开。
+            if class.kind == ClassKind::Interface {
+                let mut field = Field::new(name, Kind::Object);
+                field.desc = class.doc.summary();
+                return field;
+            }
             if depth >= self.max_depth || stack.iter().any(|fqn| *fqn == class.fqn) {
                 let mut field = Field::new(name, Kind::Object);
                 field.desc = class.doc.summary();
@@ -211,7 +217,11 @@ impl<'a> Resolver<'a> {
                 continue;
             }
             let mut built = self.build_named(&json_name(field), &field.ty, class, subst, depth + 1, stack);
-            let desc = describe_field(field);
+            // record 组件的说明写在类级 Javadoc 的 @param 里，字段本身没有文档。
+            let mut desc = describe_field(field);
+            if class.kind == ClassKind::Record && desc.trim().is_empty() {
+                desc = class.doc.params.get(&field.name).map(|text| text.trim().to_string()).unwrap_or_default();
+            }
             if !desc.is_empty() {
                 built.desc = desc;
             }
@@ -317,10 +327,13 @@ pub fn is_file_type(ty: &TypeRef) -> bool {
 }
 
 fn json_name(field: &FieldDecl) -> String {
-    if let Some(ann) = field.annotations.iter().find(|a| a.is("JsonProperty")) {
-        if let Some(value) = ann.string("value") {
-            if !value.is_empty() {
-                return value;
+    for name in ["JsonProperty", "SerializedName"] {
+        if let Some(ann) = field.annotations.iter().find(|a| a.is(name)) {
+            // `@JsonProperty("x")` / `@SerializedName("x")` 都是位置参数，不只是 value=。
+            if let Some(value) = ann.value_or_path().into_iter().next() {
+                if !value.is_empty() {
+                    return value;
+                }
             }
         }
     }
@@ -537,5 +550,70 @@ public class Ctl {
         let built = resolver.build(&ty, ctl);
         assert_eq!(built.kind.label(), "object[]", "外部 Page<T> 应按元素数组输出");
         assert_eq!(built.children[0].name, "sku");
+    }
+
+    #[test]
+    fn serialized_name_renames_fields() {
+        let sources = vec![(
+            "/p/com/acme/Renamed.java".to_string(),
+            r#"
+package com.acme;
+public class Renamed {
+    @SerializedName("user_name")
+    private String userName;
+}
+"#
+            .to_string(),
+        )];
+        let index = TypeIndex::build_from_sources(&sources);
+        let class = index.by_fqn("com.acme.Renamed").unwrap();
+        let resolver = Resolver::new(&index, 10);
+        let tree = resolver.build(&TypeRef::named("Renamed"), class);
+        assert_eq!(tree.children[0].name, "user_name");
+    }
+
+    #[test]
+    fn record_components_use_class_param_docs() {
+        let sources = vec![(
+            "/p/com/acme/UserRecord.java".to_string(),
+            r#"
+package com.acme;
+/**
+ * 用户
+ * @param id 用户 id
+ * @param name 用户名
+ */
+public record UserRecord(long id, String name) {}
+"#
+            .to_string(),
+        )];
+        let index = TypeIndex::build_from_sources(&sources);
+        let class = index.by_fqn("com.acme.UserRecord").unwrap();
+        let resolver = Resolver::new(&index, 10);
+        let tree = resolver.build(&TypeRef::named("UserRecord"), class);
+        assert_eq!(tree.children[0].name, "id");
+        assert_eq!(tree.children[0].desc, "用户 id");
+        assert_eq!(tree.children[1].desc, "用户名");
+    }
+
+    #[test]
+    fn interfaces_are_not_expanded() {
+        let sources = vec![
+            (
+                "/p/com/acme/Marker.java".to_string(),
+                "package com.acme;\npublic interface Marker { int X = 1; }\n".to_string(),
+            ),
+            (
+                "/p/com/acme/Holder.java".to_string(),
+                "package com.acme;\npublic class Holder { private Marker marker; }\n".to_string(),
+            ),
+        ];
+        let index = TypeIndex::build_from_sources(&sources);
+        let class = index.by_fqn("com.acme.Holder").unwrap();
+        let resolver = Resolver::new(&index, 10);
+        let tree = resolver.build(&TypeRef::named("Holder"), class);
+        let marker = tree.children.iter().find(|f| f.name == "marker").unwrap();
+        assert_eq!(marker.kind, Kind::Object);
+        assert!(marker.children.is_empty(), "接口字段不展开");
     }
 }

@@ -20,7 +20,7 @@
 最终路径 = normalize(类级路径 ∪ 方法级路径)      // 笛卡尔积
 ```
 
-- 类级：沿 `extends` / `implements` 链向上找第一个 `@RequestMapping`；取 `path` 属性，没有则取 `value`，都没有则取注解的单个位置参数（`@RequestMapping("/user")`）。
+- 类级：沿 `extends` / `implements` 链向上找第一个 `@RequestMapping`；取 `value` 属性，没有则取 `path`，都没有则取注解的单个位置参数（`@RequestMapping("/user")`）。
 - 方法级：`@GetMapping` / `@PostMapping` / `@PutMapping` / `@DeleteMapping` / `@PatchMapping` / `@RequestMapping`，取值规则同上。
 - 任一侧是数组（`{"/a","/b"}`）→ 交叉展开成多个接口。
 - 空路径按 `""` 处理；类级空 + 方法级 `/a` → `/a`。
@@ -298,7 +298,7 @@
 
 ### 4.4 分类（cat）
 
-1. 名字 = Controller 简单类名；`desc` = 类 Javadoc 首行（空则同名）。
+1. 名字 = Controller 简单类名；`desc` = `controller_desc`（`@Api` tags/value > 类 Javadoc 首行 > 类名）。
 2. 每次导出的第一个接口前，用 `project/get` 的 `data.cat` 建映射 `name → _id`；缺失则 `add_cat` 并把返回值写入映射（同一进程内缓存）。
 3. `project_id` = `project/get` 的 `data._id`。
 
@@ -327,6 +327,8 @@
 | `export-yapi` | 推送当前 Controller 到 YAPI | 已配 server + token | 同 4.x |
 | `export-yapi-all` | 推送全部 Controller 到 YAPI | 同上 | 同 4.x |
 | `set-yapi-token` | 设置 YAPI Token | — | `host::input` → `storage::set("yapiToken")` |
+| `open-url` | API Export: 打开链接 | — | 通知按钮用；只接受 http(s) URL，`host::open_url` |
+| `open-file` | API Export: 打开文件 | — | 通知按钮用；把路径交给 `host::open_editor` |
 
 ### 5.2 设置项
 

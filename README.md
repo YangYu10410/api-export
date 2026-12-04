@@ -15,8 +15,8 @@
 | `rustc` / `cargo` | 1.100.1（`edition = "2024"`，`wasm32-wasip2` 已安装） |
 | SDK 依赖 | `openidea-plugin` tag `v0.1.57`（`ceb02085`）可拉取、可编译 |
 | `cargo check --all-targets` | 通过，0 warning |
-| `cargo test` | 78 个测试通过，0 失败，0 忽略 |
-| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 393,650 字节（v0.1.2） |
+| `cargo test` | 91 个测试通过，0 失败，0 忽略 |
+| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 452,653 字节（v0.3.6） |
 | 装进 OpenIDEA 手点 6 个命令 | **尚未验证**，需要你在 IDE 里跑一遍 |
 
 首次编译的真实问题只有 4 处（生命周期标注、临时值借用、路径拼接、Javadoc 被跳过），与最初预判的
@@ -106,22 +106,24 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 | `net:setting:yapiServer` | 中 | 访问 HTTPS 的 YAPI |
 | `net.http:setting:yapiServer` | 中 | 访问明文 HTTP 的 YAPI |
 
-`project.write` 会被渲染成"等同于在你的机器上运行代码"级别的高风险提示——这是 IDE 的既定规则，因为插件确实会写文件。所有写入都限制在项目根目录内、只写 `.md`。
+`project.write` 会被渲染成"等同于在你的机器上运行代码"级别的高风险提示——这是 IDE 的既定规则，因为插件确实会写文件。所有写入都限制在项目根目录内（绝对路径也必须在项目内）、只写 `.md`。
 
 ## 已知限制
 
 - 只解析**声明类型**，不做类型推断：`var`、链式调用推导出来的泛型、动态返回值会退化成 `object`。
 - 只支持 Java 源码，不支持 Kotlin。
 - 只支持 Spring MVC 注解，不支持 JAX-RS / Feign / Dubbo / gRPC / Actuator。
+- 接口链只覆盖类级注解：接口方法上的 `@GetMapping` 等不会导出；实现类需要自己重新标注或重写方法。
 - 不读取 `.easy.api.config` 与 Groovy 规则脚本；需要自定义时改插件设置或提 issue。
 - 类型解析按 Java 作用域规则：完整名 → 显式 import → 同包 → 通配 import → 简单名。
   显式 import 指向项目外的类（例如 Spring Data 的 `Page`）**不会再退回项目内的同名类**；
   只剩简单名且有多个同名候选时不猜，退化成 `object`。
 - 第三方分页容器（`Page` / `Slice` / `IPage` / `PageImpl` / `Window`）按「一页 = 一个数组」输出 `T[]` ——
   它们不在项目源码里，拿不到真实字段名（Spring Data `Page` 真实 JSON 是 `content` / `totalElements` 那一套）。
-- **索引预算 16 MiB**：每次导出都会扫一遍项目里所有 `.java` 自建类型索引（IDE 不提供类型系统）。
-  源码总量超过 16 MiB 就截断，并在 Output 与通知里说明，被截断没覆盖到的类型退化成 `object`。
-  这样做是为了不撞上 IDE 的单次调用 CPU 上限，原因见 `docs/PLAN.md` 的「IDE 侧的硬限制」。
+- **索引预算 64 MiB**：全项目导出会扫一遍项目里所有 `.java` 自建类型索引（IDE 不提供类型系统）。
+  源码总量超过 64 MiB 就截断，并在 Output 与通知里说明，被截断没覆盖到的类型退化成 `object`。
+  「当前 Controller」不走全量扫描，只读依赖闭包（≤1000 文件），不受这条预算限制。
+  64 MiB 是源码读取预算，不是内存上限；wasm 线性内存上限 256 MiB，极端大项目仍需实测。
 - YAPI 侧按 `path + method` 幂等（与 easy-yapi 默认行为一致），不做字段级 diff。
 
 ## 目录结构
