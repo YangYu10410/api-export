@@ -425,6 +425,7 @@ YAPI 页的「设置 YAPI Token」按钮和选择面板底部的输入框都写�
 ### 5.4 导出与右键（0.8.0）
 
 - 设置页新增「导出」：`serverBaseUrl`、`contextPath`、`apiTitle`、`apiVersion`、`openapiDir`、`postmanDir`、`httpDir`。
+- `serverBaseUrl` 留空时：host 固定为 `localhost`，端口从当前 Controller 所属模块的 `src/main/resources/application.{properties,yml,yaml}` 读 `server.port`（找不到用 8080）；手动配置优先。
 - OpenAPI 3 JSON / YAML：当前 Controller 写 `openapiDir/<Controller>.json|yaml`，全部 Controller 写 `openapiDir/openapi.json|yaml`。
 - Postman Collection v2.1：当前 Controller 写 `postmanDir/<Controller>.postman_collection.json`，全部写 `postmanDir/collection.json`。
 - 编辑器右键新增 `API Export` 子菜单：
@@ -435,7 +436,7 @@ YAPI 页的「设置 YAPI Token」按钮和选择面板底部的输入框都写�
   - 生成当前接口 .http 文件
 - 方法级命令用光标行匹配 `ApiDoc.source_file / source_line / source_line_end`；光标不在方法上时提示，不静默导出。
 - 右键菜单和命令不再使用命令级 `when = "editorFocus"`，避免菜单打开后焦点离开编辑器导致整条命令置灰。
-- 方法级命令需要 `editor.read` capability（读光标位置）；复制功能需要 `clipboard`；完整 URL/cURL/.http 需要 `serverBaseUrl`。
+- 方法级命令需要 `editor.read` capability（读光标位置）；复制功能需要 `clipboard`；完整 URL/cURL/.http 需要服务器地址（留空时自动推断）。
 
 ## 6. 明确不支持
 

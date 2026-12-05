@@ -3,7 +3,7 @@
     "serverBaseUrl": {
       "type": "string",
       "title": "服务器地址",
-      "description": "接口服务器，例如 http://localhost:8080。用于 OpenAPI servers、完整 URL、cURL 和 .http。",
+      "description": "接口服务器，例如 http://localhost:8080。留空时自动用 http://localhost:<项目 application.* 里的 server.port>（找不到则 8080）。用于 OpenAPI servers、完整 URL、cURL 和 .http。",
       "default": ""
     },
     "contextPath": {

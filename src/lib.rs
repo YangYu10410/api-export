@@ -130,6 +130,20 @@ impl Plugin for ApiExport {
     }
 }
 
+/// 没配置 `serverBaseUrl` 时，用 `http://localhost:<项目 application.* 的 server.port>`。
+///
+/// 用户手动配置了地址就原样使用；这里只在为空时补默认值。
+fn config_with_server(ctx: &Invocation) -> Config {
+    let mut config = Config::load();
+    if config.server_base_url.is_empty() {
+        let project = ctx.project();
+        let current = ctx.editor().map(|editor| editor.path());
+        config.server_base_url = config::infer_server_base_url(project.as_ref(), current.as_deref());
+        log_line(&format!("未配置服务器地址，使用 {}", config.server_base_url));
+    }
+    config
+}
+
 register_plugin!(ApiExport, views);
 
 // ============================ 命令实现 ============================
@@ -234,7 +248,7 @@ impl OpenApiFormat {
 }
 
 fn export_openapi(ctx: &Invocation, scope: Scope, format: OpenApiFormat) -> Result<Option<String>, Error> {
-    let config = Config::load();
+    let config = config_with_server(ctx);
     let task = host::begin_task("API Export: 导出 OpenAPI", true);
     let Some(analysis) = analyze(ctx, scope, config, &task)? else {
         return Ok(Some("未找到可导出的接口。".to_string()));
@@ -262,7 +276,7 @@ fn export_openapi(ctx: &Invocation, scope: Scope, format: OpenApiFormat) -> Resu
 }
 
 fn export_postman(ctx: &Invocation, scope: Scope) -> Result<Option<String>, Error> {
-    let config = Config::load();
+    let config = config_with_server(ctx);
     let task = host::begin_task("API Export: 导出 Postman", true);
     let Some(analysis) = analyze(ctx, scope, config, &task)? else {
         return Ok(Some("未找到可导出的接口。".to_string()));
@@ -714,8 +728,9 @@ enum CopyKind {
 }
 
 fn copy_at_caret(ctx: &Invocation, kind: CopyKind) -> Result<Option<String>, Error> {
-    let config = Config::load();
-    if matches!(kind, CopyKind::Url | CopyKind::Curl) && http::server_url(&config).is_empty() {
+    let needs_server = matches!(kind, CopyKind::Url | CopyKind::Curl);
+    let config = if needs_server { config_with_server(ctx) } else { Config::load() };
+    if needs_server && http::server_url(&config).is_empty() {
         return report_failure(
             "未配置服务器地址：Settings › Plugins › API Export › 导出。填好后点 Apply 再试。",
         );
@@ -824,7 +839,7 @@ fn write_method_group(
 }
 
 fn generate_http(ctx: &Invocation) -> Result<Option<String>, Error> {
-    let config = Config::load();
+    let config = config_with_server(ctx);
     if http::server_url(&config).is_empty() {
         return report_failure(
             "未配置服务器地址：Settings › Plugins › API Export › 导出。填好后点 Apply 再试。",

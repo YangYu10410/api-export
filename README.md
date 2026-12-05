@@ -97,7 +97,7 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 
 设置页按功能拆成 **常规 / 导出 / 类型结构 / YAPI / Markdown** 五页。
 
-`导出` 页填 `serverBaseUrl`（如 `http://localhost:8080`）、`contextPath`（如 `/api`）、OpenAPI 标题/版本和三个输出目录。完整 URL、cURL、`.http` 和 OpenAPI servers 都用它；只复制接口路径不需要。
+`导出` 页填 `serverBaseUrl`（留空时自动用 `http://localhost:<项目 application.* 里的 server.port>`，找不到端口就用 8080）、`contextPath`（如 `/api`）、OpenAPI 标题/版本和三个输出目录。完整 URL、cURL、`.http` 和 OpenAPI servers 都用它；只复制接口路径不需要。手动填了 `serverBaseUrl` 就完全按配置来。
 
 1. `Settings › Plugins › API Export › YAPI` 填 **YAPI 服务器地址**（如 `http://yapi.example.com`），点 Apply。
    ⚠️ 地址填成 `http://` 时，IDE 会单独申请「允许明文 HTTP」权限；填 `https://` 则用另一条权限。这是 IDE 的安全模型，两条都已在 `plugin.toml` 里声明为可选能力。
@@ -177,6 +177,7 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 - OpenAPI 的 schema 按接口内联到 `components.schemas`，不做跨接口去重；`consumes` / `produces` / `params` / `headers` 条件语义没有完整建模。
 - Postman 不做认证推断；请求里的 token 用 `{{token}}` 占位。
 - `.http` 的 multipart 只生成文本字段和文件字段提示，文件需要在 IDE 里补。
+- 服务器地址推断只读当前 Controller 所在模块（或项目根）的 `src/main/resources/application.{properties,yml,yaml}`，不解析 `application-<profile>` 和远程配置；多模块端口不同或用了 profile 的项目请手动填 `serverBaseUrl`。
 - 不读取 `.easy.api.config` 与 Groovy 规则脚本；需要自定义时改插件设置或提 issue。
 - 类型解析按 Java 作用域规则：完整名 → 显式 import → 同包 → 通配 import → 简单名。
   显式 import 指向项目外的类（例如 Spring Data 的 `Page`）**不会再退回项目内的同名类**；
