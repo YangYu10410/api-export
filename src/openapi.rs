@@ -62,6 +62,10 @@ pub fn to_json_pretty(groups: &[(String, String, Vec<ApiDoc>)], config: &Config)
     serde_json::to_string_pretty(&document(groups, config)).unwrap_or_else(|_| "{}".to_string())
 }
 
+pub fn to_yaml(groups: &[(String, String, Vec<ApiDoc>)], config: &Config) -> String {
+    yaml_serde::to_string(&document(groups, config)).unwrap_or_default()
+}
+
 fn operation(
     doc: &ApiDoc,
     controller: &str,
@@ -305,6 +309,14 @@ mod tests {
             "string"
         );
         assert!(value["components"]["schemas"]["UserController_users_id_get_Response"]["$schema"].is_null());
+    }
+
+    #[test]
+    fn yaml_round_trips_to_the_same_document() {
+        let groups = vec![("UserController".to_string(), "用户接口".to_string(), vec![doc()])];
+        let yaml = to_yaml(&groups, &Config::default());
+        let back: Value = yaml_serde::from_str(&yaml).expect("valid yaml");
+        assert_eq!(back, document(&groups, &Config::default()));
     }
 
     #[test]

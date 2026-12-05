@@ -108,8 +108,10 @@ impl Plugin for ApiExport {
             "export-selected" => self.open_picker(ctx),
             "export-yapi" => push_yapi(ctx, Scope::Current),
             "export-yapi-all" => push_yapi(ctx, Scope::Project),
-            "export-openapi" => export_openapi(ctx, Scope::Current),
-            "export-openapi-all" => export_openapi(ctx, Scope::Project),
+            "export-openapi" => export_openapi(ctx, Scope::Current, OpenApiFormat::Json),
+            "export-openapi-all" => export_openapi(ctx, Scope::Project, OpenApiFormat::Json),
+            "export-openapi-yaml" => export_openapi(ctx, Scope::Current, OpenApiFormat::Yaml),
+            "export-openapi-yaml-all" => export_openapi(ctx, Scope::Project, OpenApiFormat::Yaml),
             "set-yapi-token" => set_token(),
             "open-url" => open_link(arg),
             "open-file" => open_file(arg),
@@ -199,26 +201,49 @@ fn export_markdown(ctx: &Invocation, scope: Scope) -> Result<Option<String>, Err
     Ok(Some(body))
 }
 
-fn export_openapi(ctx: &Invocation, scope: Scope) -> Result<Option<String>, Error> {
+#[derive(Clone, Copy)]
+enum OpenApiFormat {
+    Json,
+    Yaml,
+}
+
+impl OpenApiFormat {
+    fn extension(self) -> &'static str {
+        match self {
+            OpenApiFormat::Json => "json",
+            OpenApiFormat::Yaml => "yaml",
+        }
+    }
+
+    fn render(self, groups: &[(String, String, Vec<ApiDoc>)], config: &Config) -> String {
+        match self {
+            OpenApiFormat::Json => openapi::to_json_pretty(groups, config),
+            OpenApiFormat::Yaml => openapi::to_yaml(groups, config),
+        }
+    }
+}
+
+fn export_openapi(ctx: &Invocation, scope: Scope, format: OpenApiFormat) -> Result<Option<String>, Error> {
     let config = Config::load();
     let task = host::begin_task("API Export: 导出 OpenAPI", true);
     let Some(analysis) = analyze(ctx, scope, config, &task)? else {
         return Ok(Some("未找到可导出的接口。".to_string()));
     };
     let root = analysis.project.root()?;
+    let extension = format.extension();
     let relative = if scope == Scope::Project || analysis.groups.len() != 1 {
-        format!("{}/openapi.json", analysis.config.openapi_dir)
+        format!("{}/openapi.{extension}", analysis.config.openapi_dir)
     } else {
         let (controller, desc, _) = &analysis.groups[0];
         let stem = markdown::file_stem(desc, controller);
-        format!("{}/{}.json", analysis.config.openapi_dir, stem)
+        format!("{}/{}.{extension}", analysis.config.openapi_dir, stem)
     };
     let target = config::project_path(&root, &relative);
-    let content = openapi::to_json_pretty(&analysis.groups, &analysis.config);
+    let content = format.render(&analysis.groups, &analysis.config);
     analysis.project.write_file(&target, &content).map_err(|error| {
         Error::Failed(format!("无法写入 {target}（文件可能已打开且有未保存修改）：{error}"))
     })?;
-    let body = format!("已导出 OpenAPI JSON 到：{relative}");
+    let body = format!("已导出 OpenAPI {extension} 到：{relative}");
     announce_file(NotificationLevel::Info, &body, &target);
     if analysis.config.open_after_export {
         let _ = host::open_editor(&target, None);

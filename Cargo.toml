@@ -20,6 +20,8 @@ openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.57"
 serde = { version = "1", features = ["derive"] }
 # preserve_order 让示例 JSON 与表格顺序保持"字段声明顺序"，否则 Map 会按字母序输出。
 serde_json = { version = "1", features = ["preserve_order"] }
+# 官方 YAML 组织维护的 serde_yaml fork；用于 OpenAPI YAML。
+yaml_serde = "0.10"
 
 [profile.release]
 opt-level = "s"

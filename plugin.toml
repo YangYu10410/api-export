@@ -65,6 +65,16 @@ title = "API Export: 导出全部 Controller 为 OpenAPI JSON"
 category = "API Export"
 
 [[contributes.commands]]
+id = "export-openapi-yaml"
+title = "API Export: 导出当前 Controller 为 OpenAPI YAML"
+category = "API Export"
+
+[[contributes.commands]]
+id = "export-openapi-yaml-all"
+title = "API Export: 导出全部 Controller 为 OpenAPI YAML"
+category = "API Export"
+
+[[contributes.commands]]
 id = "set-yapi-token"
 title = "API Export: 设置 YAPI Token"
 category = "API Export"
@@ -120,6 +130,14 @@ command = "export-openapi"
 [[contributes.menus]]
 menu = "tools"
 command = "export-openapi-all"
+
+[[contributes.menus]]
+menu = "tools"
+command = "export-openapi-yaml"
+
+[[contributes.menus]]
+menu = "tools"
+command = "export-openapi-yaml-all"
 
 [[contributes.menus]]
 menu = "tools"
