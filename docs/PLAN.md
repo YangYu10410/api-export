@@ -7,8 +7,9 @@
 ## 0. 当前状态（2026-12）
 
 - **已验证：编译、测试、wasm 打包全部通过。** 环境 rustc/cargo 1.100.1；SDK `openidea-plugin` tag `v0.1.57`（`ceb02085`）。
-- `cargo check --all-targets` 0 warning；`cargo test` **127 passed / 0 failed / 0 ignored**；
-  `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（489,430 字节，组件头 `0d 00 01 00`）。
+- `cargo check --all-targets` 0 warning；`cargo test` **135 passed / 0 failed / 0 ignored**；
+  `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（491,336 字节，组件头 `0d 00 01 00`）。
+- 0.7.0：支持接口/父类方法映射继承；无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。
 - 0.6.0：支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类/方法动词去重并集、Spring PathPattern 常见路径合并；解析失败记 warning 并跳过。
 - 0.4.1：第三方分页容器改为约定形态（Spring Data `Page` / `Slice`、MyBatis-Plus `IPage` / `Page`）；新增「类型结构」`typeShapes` 配置，可补外部/父类/请求参数的字段；修复 YAPI 分类列表为空导致重复创建同名分类；设置页拆分为常规 / 类型结构 / YAPI / Markdown。
 - **仍未验证**：把插件装进 OpenIDEA，手点 6 个命令（M1 的后半段）、真实项目手测（M6）。

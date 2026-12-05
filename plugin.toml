@@ -1,13 +1,13 @@
 # OpenIDEA 插件清单。字段含义见 openidea/plugins/README.md §2。
 id = "local.api-export"
 name = "API Export"
-version = "0.6.0"
+version = "0.7.0"
 description = "把 Spring MVC Controller 导出成 Markdown、推送到 YAPI；可按接口多选。"
 # 上架社区市场时还要把 id 前缀换成你的 publisher。
 authors = ["YangYu <yangyu10410@163.com>"]
 # 仓库地址：https://github.com/YangYu10410/api-export
 license = "Apache-2.0"
-change-notes = "0.6.0 — 支持 static final String 路径常量、类/方法动词并集、Spring PathPattern 常见路径合并；解析失败记 warning 并跳过。"
+change-notes = "0.7.0 — 支持接口/父类方法映射继承：无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。"
 categories = ["tools"]
 icon = "icon.svg"
 # 组件按 SDK v0.1.57 构建，链接的是 openidea:plugin@1.20.0，

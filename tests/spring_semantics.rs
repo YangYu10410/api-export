@@ -297,3 +297,268 @@ public class Ctl implements BaseApi {
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(docs[0].path, "/api/users");
 }
+
+
+#[test]
+fn interface_default_method_mapping_is_exported() {
+    let sources = [(
+        "/p/com/acme/UserController.java",
+        r#"package com.acme;
+
+import org.springframework.web.bind.annotation.*;
+
+interface UserApi {
+    @GetMapping("/users/{id}")
+    default String one(@PathVariable("id") long id) { return ""; }
+}
+
+@RestController
+@RequestMapping("/api")
+public class UserController implements UserApi {}
+"#,
+    )];
+    let (docs, warnings) = analyze(&sources, "com.acme.UserController");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].method, HttpMethod::Get);
+    assert_eq!(docs[0].path, "/api/users/{id}");
+    assert_eq!(docs[0].path_params[0].name, "id");
+}
+
+#[test]
+fn unannotated_override_inherits_interface_mapping() {
+    let sources = [(
+        "/p/com/acme/Ctl.java",
+        r#"package com.acme;
+
+import org.springframework.web.bind.annotation.*;
+
+interface UserApi {
+    @GetMapping("/users")
+    String users();
+}
+
+@RestController
+@RequestMapping("/api")
+public class Ctl implements UserApi {
+    @Override
+    public String users() { return ""; }
+}
+"#,
+    )];
+    let (docs, warnings) = analyze(&sources, "com.acme.Ctl");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].method, HttpMethod::Get);
+    assert_eq!(docs[0].path, "/api/users");
+}
+
+#[test]
+fn own_mapping_wins_over_interface_mapping() {
+    let sources = [(
+        "/p/com/acme/Ctl.java",
+        r#"package com.acme;
+
+import org.springframework.web.bind.annotation.*;
+
+interface UserApi {
+    @GetMapping("/iface")
+    String users();
+}
+
+@RestController
+@RequestMapping("/api")
+public class Ctl implements UserApi {
+    @Override
+    @PostMapping("/impl")
+    public String users() { return ""; }
+}
+"#,
+    )];
+    let (docs, warnings) = analyze(&sources, "com.acme.Ctl");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].method, HttpMethod::Post);
+    assert_eq!(docs[0].path, "/api/impl");
+    assert!(!docs.iter().any(|doc| doc.path == "/api/iface"));
+}
+
+#[test]
+fn abstract_parent_mapping_is_inherited() {
+    let sources = [(
+        "/p/com/acme/Ctl.java",
+        r#"package com.acme;
+
+import org.springframework.web.bind.annotation.*;
+
+abstract class Base {
+    @GetMapping("/base")
+    public abstract String one();
+}
+
+@RestController
+@RequestMapping("/api")
+public class Ctl extends Base {
+    @Override
+    public String one() { return ""; }
+}
+"#,
+    )];
+    let (docs, warnings) = analyze(&sources, "com.acme.Ctl");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].path, "/api/base");
+}
+
+#[test]
+fn duplicate_interface_mapping_warns_and_uses_first() {
+    let sources = [(
+        "/p/com/acme/Ctl.java",
+        r#"package com.acme;
+
+import org.springframework.web.bind.annotation.*;
+
+interface FirstApi {
+    @GetMapping("/first")
+    String one();
+}
+
+interface SecondApi {
+    @GetMapping("/second")
+    String one();
+}
+
+@RestController
+@RequestMapping("/api")
+public class Ctl implements FirstApi, SecondApi {
+    @Override
+    public String one() { return ""; }
+}
+"#,
+    )];
+    let (docs, warnings) = analyze(&sources, "com.acme.Ctl");
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].path, "/api/first");
+    assert!(warnings.iter().any(|warning| warning.contains("多个父类/接口")), "{warnings:?}");
+}
+
+#[test]
+fn inherited_overloads_are_not_merged() {
+    let sources = [(
+        "/p/com/acme/Ctl.java",
+        r#"package com.acme;
+
+import org.springframework.web.bind.annotation.*;
+
+interface UserApi {
+    @GetMapping("/one")
+    String find(int id);
+
+    @GetMapping("/all")
+    String find();
+}
+
+@RestController
+@RequestMapping("/api")
+public class Ctl implements UserApi {
+    @Override
+    public String find(int id) { return ""; }
+
+    @Override
+    public String find() { return ""; }
+}
+"#,
+    )];
+    let (docs, warnings) = analyze(&sources, "com.acme.Ctl");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let paths: Vec<&str> = docs.iter().map(|doc| doc.path.as_str()).collect();
+    assert!(paths.contains(&"/api/one"), "{paths:?}");
+    assert!(paths.contains(&"/api/all"), "{paths:?}");
+    assert_eq!(docs.len(), 2);
+}
+
+#[test]
+fn inherited_mapping_resolves_constant_from_declaring_interface() {
+    let sources = [(
+        "/p/com/acme/Ctl.java",
+        r#"package com.acme;
+
+import org.springframework.web.bind.annotation.*;
+
+interface ApiPaths {
+    String USERS = "/users";
+}
+
+interface UserApi {
+    @GetMapping(ApiPaths.USERS)
+    String users();
+}
+
+@RestController
+@RequestMapping("/api")
+public class Ctl implements UserApi {
+    @Override
+    public String users() { return ""; }
+}
+"#,
+    )];
+    let (docs, warnings) = analyze(&sources, "com.acme.Ctl");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].path, "/api/users");
+}
+
+
+#[test]
+fn inherited_method_uses_declaring_interface_for_response_types() {
+    let sources = [
+        (
+            "/p/com/acme/api/dto/UserVO.java",
+            r#"package com.acme.api.dto;
+
+public class UserVO {
+    private String name;
+}
+"#,
+        ),
+        (
+            "/p/com/acme/web/UserVO.java",
+            r#"package com.acme.web;
+
+public class UserVO {
+    private String wrong;
+}
+"#,
+        ),
+        (
+            "/p/com/acme/api/UserApi.java",
+            r#"package com.acme.api;
+
+import com.acme.api.dto.UserVO;
+import org.springframework.web.bind.annotation.*;
+
+public interface UserApi {
+    @GetMapping("/me")
+    default UserVO me() { return null; }
+}
+"#,
+        ),
+        (
+            "/p/com/acme/web/UserController.java",
+            r#"package com.acme.web;
+
+import com.acme.api.UserApi;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api")
+public class UserController implements UserApi {}
+"#,
+        ),
+    ];
+    let (docs, warnings) = analyze(&sources, "com.acme.web.UserController");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(docs.len(), 1);
+    let response = docs[0].response.as_ref().expect("response");
+    assert_eq!(response.children[0].name, "name");
+}

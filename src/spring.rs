@@ -51,6 +51,14 @@ pub struct Spring<'a> {
     resolver: Resolver<'a>,
 }
 
+/// 一个待导出的方法：方法声明、映射注解、注解所属类、类型解析上下文。
+struct MappedMethod<'a> {
+    method: &'a MethodDecl,
+    mapping: &'a Annotation,
+    mapping_owner: &'a ClassInfo,
+    type_context: &'a ClassInfo,
+}
+
 impl<'a> Spring<'a> {
     pub fn new(index: &'a TypeIndex, options: &'a SpringOptions) -> Self {
         Spring {
@@ -92,13 +100,10 @@ impl<'a> Spring<'a> {
         }
 
         let mut docs = Vec::new();
-        for method in &class.methods {
-            if method.ret.is_none() {
-                continue; // 构造器
-            }
-            let Some(mapping) = method_mapping(method) else { continue };
+        for mapped in self.mapped_methods(class, &mut warnings) {
+            let MappedMethod { method, mapping, mapping_owner, type_context } = mapped;
 
-            let method_paths = match self.resolve_paths(mapping, class) {
+            let method_paths = match self.resolve_paths(mapping, mapping_owner) {
                 Ok(paths) if !paths.is_empty() => paths,
                 Ok(_) => vec![String::new()],
                 Err(error) => {
@@ -127,14 +132,94 @@ impl<'a> Spring<'a> {
                             method: *http_method,
                             ..ApiDoc::default()
                         };
-                        self.fill_params(class, method, &mut doc);
-                        doc.response = self.response_of(class, method);
+                        self.fill_params(type_context, method, &mut doc);
+                        doc.response = self.response_of(type_context, method);
                         docs.push(doc);
                     }
                 }
             }
         }
         (docs, warnings)
+    }
+
+    /// 收集 Controller 自身 + 父类/接口上带映射的方法。
+    ///
+    /// 覆盖规则：自身映射优先；无映射的 override 继承祖先映射；没有 override 时直接继承祖先方法。
+    fn mapped_methods<'b>(
+        &self,
+        class: &'b ClassInfo,
+        warnings: &mut Vec<String>,
+    ) -> Vec<MappedMethod<'b>>
+    where
+        'a: 'b,
+    {
+        let mut out: Vec<MappedMethod<'b>> = Vec::new();
+
+        for method in &class.methods {
+            if method.ret.is_none() {
+                continue;
+            }
+            if let Some(mapping) = method_mapping(method) {
+                out.push(MappedMethod {
+                    method,
+                    mapping,
+                    mapping_owner: class,
+                    type_context: class,
+                });
+            }
+        }
+
+        for ancestor in self
+            .index
+            .class_chain(class)
+            .into_iter()
+            .filter(|node| !std::ptr::eq(*node, class))
+        {
+            for method in &ancestor.methods {
+                if method.ret.is_none() {
+                    continue;
+                }
+                let Some(mapping) = method_mapping(method) else { continue };
+
+                if let Some(own) = class
+                    .methods
+                    .iter()
+                    .find(|own| own.ret.is_some() && same_signature(own, method))
+                    .or_else(|| unique_arity_candidate(class, method))
+                {
+                    if method_mapping(own).is_some() {
+                        continue;
+                    }
+                    if let Some(existing) = out.iter().find(|mapped| same_signature(mapped.method, own)) {
+                        if !std::ptr::eq(existing.mapping_owner, class) {
+                            warn_duplicate_mapping(warnings, class, method, existing.mapping_owner);
+                        }
+                        continue;
+                    }
+                    out.push(MappedMethod {
+                        method: own,
+                        mapping,
+                        mapping_owner: ancestor,
+                        type_context: class,
+                    });
+                    continue;
+                }
+
+                if let Some(existing) = out.iter().find(|mapped| same_signature(mapped.method, method)) {
+                    if !std::ptr::eq(existing.mapping_owner, ancestor) {
+                        warn_duplicate_mapping(warnings, class, method, existing.mapping_owner);
+                    }
+                    continue;
+                }
+                out.push(MappedMethod {
+                    method,
+                    mapping,
+                    mapping_owner: ancestor,
+                    type_context: ancestor,
+                });
+            }
+        }
+        out
     }
 
     fn resolve_paths(&self, annotation: &Annotation, owner: &ClassInfo) -> Result<Vec<String>, String> {
@@ -338,6 +423,51 @@ fn class_mapping<'a>(index: &'a TypeIndex, class: &'a ClassInfo) -> Option<(&'a 
 
 fn method_mapping(method: &MethodDecl) -> Option<&Annotation> {
     method.annotations.iter().find(|a| MAPPING_ANNOTATIONS.contains(&a.simple_name()))
+}
+
+fn same_signature(left: &MethodDecl, right: &MethodDecl) -> bool {
+    left.name == right.name
+        && left.params.len() == right.params.len()
+        && left.params.iter().zip(&right.params).all(|(left, right)| {
+            left.ty.simple_name() == right.ty.simple_name() && left.ty.dims == right.ty.dims
+        })
+}
+
+/// 泛型接口方法和实现方法类型名可能不同；只在候选唯一时按「名字 + 参数个数」兜底。
+fn unique_arity_candidate<'a>(class: &'a ClassInfo, method: &MethodDecl) -> Option<&'a MethodDecl> {
+    let mut found = None;
+    for candidate in &class.methods {
+        if candidate.ret.is_some()
+            && candidate.name == method.name
+            && candidate.params.len() == method.params.len()
+            && candidate
+                .params
+                .iter()
+                .zip(&method.params)
+                .all(|(left, right)| left.ty.dims == right.ty.dims)
+        {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(candidate);
+        }
+    }
+    found
+}
+
+fn warn_duplicate_mapping(
+    warnings: &mut Vec<String>,
+    class: &ClassInfo,
+    method: &MethodDecl,
+    used: &ClassInfo,
+) {
+    let message = format!(
+        "{}.{}: 多个父类/接口声明了同名映射，使用 {} 的声明",
+        class.simple, method.name, used.simple
+    );
+    if !warnings.iter().any(|warning| warning == &message) {
+        warnings.push(message);
+    }
 }
 
 fn http_methods(mapping: &Annotation, class_mapping: Option<&Annotation>) -> Vec<HttpMethod> {

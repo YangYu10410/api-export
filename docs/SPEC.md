@@ -30,6 +30,17 @@
 - 扩展名模式（如 `/*.html`）不在本版范围。
 - `normalize`：去首尾空白；保证以 `/` 开头；连续 `/` 合并为一个；去尾 `/`；不再替换 `*`、`[]`、`+`、`{}`、空格等字符。
 
+### 1.2.1 方法映射继承
+
+- 方法级映射沿 `extends` / `implements` 链继承。
+- 实现类自己有映射 → 以自身为准。
+- 实现类重写但没写映射 → 继承祖先映射；参数、返回类型、Javadoc 用实现类。参数注解不跨方法复制，override 需要自己写 `@PathVariable` / `@RequestBody` 等。
+- 实现类没有重写 → 直接继承祖先方法。
+- 签名：方法名 + 参数个数 + 参数简单名 + 数组维度；精确匹配不到时，若同名字/同参数个数的候选唯一，按兜底匹配。
+- 多个接口声明同一方法映射 → 取 class_chain 顺序第一个，记 warning。
+- 常量按声明映射的类解析，不按最终 Controller 解析。
+- 重载方法不合并；不同参数签名分别导出。
+
 ### 1.3 HTTP 方法
 1. `@Get/Post/Put/Delete/PatchMapping` → 对应方法（按注解名）。
 2. `@RequestMapping(method = RequestMethod.X)` → 取全部枚举值；兼容 `method = {RequestMethod.GET, ...}`。
