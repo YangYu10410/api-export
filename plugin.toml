@@ -73,6 +73,11 @@ title = "API Export: 复制完整 URL"
 category = "API Export"
 
 [[contributes.commands]]
+id = "copy-api-curl"
+title = "API Export: 复制 cURL"
+category = "API Export"
+
+[[contributes.commands]]
 id = "export-openapi"
 title = "API Export: 导出当前 Controller 为 OpenAPI JSON"
 category = "API Export"
@@ -142,6 +147,11 @@ submenu = "API Export"
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-api-url"
+submenu = "API Export"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-api-curl"
 submenu = "API Export"
 
 [[contributes.menus]]

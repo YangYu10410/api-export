@@ -1,6 +1,8 @@
 //! URL 与 HTTP 请求辅助。
 
 use crate::config::Config;
+use crate::model::{ApiDoc, Param};
+use crate::schema;
 
 /// 配置里的服务器地址 + context-path；没配置时返回空串。
 pub fn server_url(config: &Config) -> String {
@@ -18,4 +20,150 @@ pub fn full_url(config: &Config, path: &str) -> String {
     let path = path.trim();
     let path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
     if base.is_empty() { path } else { format!("{base}{path}") }
+}
+
+/// 生成一条 cURL 命令。
+pub fn curl(doc: &ApiDoc, config: &Config) -> String {
+    let mut url = full_url(config, &doc.path);
+    url = replace_path_vars(url, &doc.path_params);
+    if !doc.query.is_empty() {
+        let mut pairs = Vec::new();
+        for param in &doc.query {
+            pairs.push(format!("{}={}", url_encode(&param.name), url_encode(&param.value)));
+        }
+        url.push(if url.contains('?') { '&' } else { '?' });
+        url.push_str(&pairs.join("&"));
+    }
+
+    let mut lines = vec![format!("curl -X {} '{}'", doc.method.as_str(), escape_single(&url))];
+    let multipart = doc.is_multipart();
+    for header in doc.effective_headers() {
+        if multipart && header.name.eq_ignore_ascii_case("content-type") {
+            continue;
+        }
+        lines.push(format!("  -H '{}: {}'", escape_single(&header.name), escape_single(&header.value)));
+    }
+
+    if let Some(body) = &doc.body {
+        lines.push(format!("  --data-raw '{}'", escape_single(&schema::demo_json(body))));
+    } else if multipart {
+        for param in &doc.form {
+            let value = if param.is_file {
+                if param.value.is_empty() { format!("@<{}>", param.name) } else { format!("@{}", param.value) }
+            } else {
+                param.value.clone()
+            };
+            lines.push(format!("  -F '{}={}'", escape_single(&param.name), escape_single(&value)));
+        }
+    } else if !doc.form.is_empty() {
+        for param in &doc.form {
+            lines.push(format!(
+                "  --data-urlencode '{}={}'",
+                escape_single(&param.name),
+                escape_single(&param.value)
+            ));
+        }
+    }
+
+    lines.join(" \\\n")
+}
+
+fn replace_path_vars(mut url: String, params: &[Param]) -> String {
+    for param in params {
+        if param.value.is_empty() {
+            continue;
+        }
+        let mut out = String::new();
+        let mut rest = url.as_str();
+        while let Some(start) = rest.find('{') {
+            out.push_str(&rest[..start]);
+            let Some(end) = rest[start..].find('}') else {
+                out.push_str(&rest[start..]);
+                rest = "";
+                break;
+            };
+            let inner = &rest[start + 1..start + end];
+            let name = inner.split(':').next().unwrap_or(inner).trim_start_matches('*');
+            if name == param.name {
+                out.push_str(&param.value);
+            } else {
+                out.push_str(&rest[start..=start + end]);
+            }
+            rest = &rest[start + end + 1..];
+        }
+        out.push_str(rest);
+        url = out;
+    }
+    url
+}
+
+fn url_encode(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn escape_single(value: &str) -> String {
+    value.replace('\'', "'\\''")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{ApiDoc, Field, HttpMethod, Kind, Param};
+
+    fn doc() -> ApiDoc {
+        ApiDoc {
+            path: "/users/{id}".to_string(),
+            method: HttpMethod::Get,
+            path_params: vec![Param {
+                name: "id".to_string(),
+                value: "1".to_string(),
+                kind: Kind::Long,
+                ..Param::default()
+            }],
+            query: vec![Param {
+                name: "verbose".to_string(),
+                value: "true".to_string(),
+                kind: Kind::Boolean,
+                ..Param::default()
+            }],
+            headers: vec![Param::new("X-Trace").with_value("abc")],
+            ..ApiDoc::default()
+        }
+    }
+
+    #[test]
+    fn renders_curl_with_path_query_and_headers() {
+        let config = Config {
+            server_base_url: "http://localhost:8080".to_string(),
+            context_path: "/api".to_string(),
+            ..Config::default()
+        };
+        let text = curl(&doc(), &config);
+        assert!(text.contains("curl -X GET 'http://localhost:8080/api/users/1?verbose=true'"), "{text}");
+        assert!(text.contains("-H 'X-Trace: abc'"));
+    }
+
+    #[test]
+    fn renders_curl_json_body() {
+        let mut value = doc();
+        value.method = HttpMethod::Post;
+        value.path = "/users".to_string();
+        value.path_params.clear();
+        value.body = Some(Field::object("", vec![Field::new("name", Kind::String)]));
+        let config = Config {
+            server_base_url: "http://localhost:8080".to_string(),
+            ..Config::default()
+        };
+        let text = curl(&value, &config);
+        assert!(text.contains("--data-raw '{"), "{text}");
+        assert!(text.contains("Content-Type: application/json"));
+    }
 }

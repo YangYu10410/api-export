@@ -111,6 +111,7 @@ impl Plugin for ApiExport {
             "export-current-yapi" => export_current_yapi(ctx),
             "copy-api-path" => copy_at_caret(ctx, CopyKind::Path),
             "copy-api-url" => copy_at_caret(ctx, CopyKind::Url),
+            "copy-api-curl" => copy_at_caret(ctx, CopyKind::Curl),
             "export-selected" => self.open_picker(ctx),
             "export-yapi" => push_yapi(ctx, Scope::Current),
             "export-yapi-all" => push_yapi(ctx, Scope::Project),
@@ -708,11 +709,12 @@ fn filter_groups_to_caret(groups: Vec<Group>, file: &str, line: usize) -> Vec<Gr
 enum CopyKind {
     Path,
     Url,
+    Curl,
 }
 
 fn copy_at_caret(ctx: &Invocation, kind: CopyKind) -> Result<Option<String>, Error> {
     let config = Config::load();
-    if matches!(kind, CopyKind::Url) && http::server_url(&config).is_empty() {
+    if matches!(kind, CopyKind::Url | CopyKind::Curl) && http::server_url(&config).is_empty() {
         return report_failure(
             "未配置服务器地址：Settings › Plugins › API Export › 导出。填好后点 Apply 再试。",
         );
@@ -730,6 +732,7 @@ fn copy_at_caret(ctx: &Invocation, kind: CopyKind) -> Result<Option<String>, Err
     let label = match kind {
         CopyKind::Path => "接口路径",
         CopyKind::Url => "完整 URL",
+        CopyKind::Curl => " cURL",
     };
     let message = format!("已复制 {count} 个接口的{label}。");
     host::notify(NotificationLevel::Info, "API Export", &message);
@@ -744,6 +747,7 @@ fn copy_text(groups: &[(String, String, Vec<ApiDoc>)], kind: CopyKind, config: &
             let value = match kind {
                 CopyKind::Path => doc.path.clone(),
                 CopyKind::Url => http::full_url(config, &doc.path),
+                CopyKind::Curl => http::curl(doc, config),
             };
             if seen.insert(value.clone()) {
                 lines.push(value);
