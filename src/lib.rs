@@ -109,6 +109,8 @@ impl Plugin for ApiExport {
             "export-markdown-all" => export_markdown(ctx, Scope::Project),
             "export-current-markdown" => export_current_markdown(ctx),
             "export-current-yapi" => export_current_yapi(ctx),
+            "copy-api-path" => copy_at_caret(ctx, CopyKind::Path),
+            "copy-api-url" => copy_at_caret(ctx, CopyKind::Url),
             "export-selected" => self.open_picker(ctx),
             "export-yapi" => push_yapi(ctx, Scope::Current),
             "export-yapi-all" => push_yapi(ctx, Scope::Project),
@@ -700,6 +702,55 @@ fn filter_groups_to_caret(groups: Vec<Group>, file: &str, line: usize) -> Vec<Gr
         }
     }
     out
+}
+
+#[derive(Clone, Copy)]
+enum CopyKind {
+    Path,
+    Url,
+}
+
+fn copy_at_caret(ctx: &Invocation, kind: CopyKind) -> Result<Option<String>, Error> {
+    let config = Config::load();
+    if matches!(kind, CopyKind::Url) && http::server_url(&config).is_empty() {
+        return report_failure(
+            "未配置服务器地址：Settings › Plugins › API Export › 导出。填好后点 Apply 再试。",
+        );
+    }
+    let task = host::begin_task("API Export: 复制接口", true);
+    let Some(analysis) = analyze_caret(ctx, config, &task)? else {
+        return method_missing();
+    };
+    if analysis.groups.is_empty() {
+        return method_missing();
+    }
+    let text = copy_text(&analysis.groups, kind, &analysis.config);
+    host::copy_to_clipboard(&text)?;
+    let count = analysis.groups.iter().map(|(_, _, docs)| docs.len()).sum::<usize>();
+    let label = match kind {
+        CopyKind::Path => "接口路径",
+        CopyKind::Url => "完整 URL",
+    };
+    let message = format!("已复制 {count} 个接口的{label}。");
+    host::notify(NotificationLevel::Info, "API Export", &message);
+    Ok(Some(message))
+}
+
+fn copy_text(groups: &[(String, String, Vec<ApiDoc>)], kind: CopyKind, config: &Config) -> String {
+    let mut seen = HashSet::new();
+    let mut lines = Vec::new();
+    for (_, _, docs) in groups {
+        for doc in docs {
+            let value = match kind {
+                CopyKind::Path => doc.path.clone(),
+                CopyKind::Url => http::full_url(config, &doc.path),
+            };
+            if seen.insert(value.clone()) {
+                lines.push(value);
+            }
+        }
+    }
+    lines.join("\n")
 }
 
 fn method_missing() -> Result<Option<String>, Error> {
@@ -1504,6 +1555,29 @@ mod tests {
         assert_eq!(picked[0].2.len(), 1);
         assert_eq!(picked[0].2[0].path, "/a2");
         assert_eq!(picked[1].2[0].path, "/b1");
+    }
+
+    #[test]
+    fn copies_unique_paths_and_urls() {
+        let groups = vec![(
+            "Ctl".to_string(),
+            String::new(),
+            vec![
+                ApiDoc { path: "/a".to_string(), ..ApiDoc::default() },
+                ApiDoc { path: "/a".to_string(), ..ApiDoc::default() },
+                ApiDoc { path: "/b".to_string(), ..ApiDoc::default() },
+            ],
+        )];
+        let config = Config {
+            server_base_url: "http://localhost:8080".to_string(),
+            context_path: "/api".to_string(),
+            ..Config::default()
+        };
+        assert_eq!(copy_text(&groups, CopyKind::Path, &config), "/a\n/b");
+        assert_eq!(
+            copy_text(&groups, CopyKind::Url, &config),
+            "http://localhost:8080/api/a\nhttp://localhost:8080/api/b"
+        );
     }
 
     #[test]
