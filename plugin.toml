@@ -78,6 +78,11 @@ title = "API Export: 复制 cURL"
 category = "API Export"
 
 [[contributes.commands]]
+id = "generate-http"
+title = "API Export: 生成当前接口 .http 文件"
+category = "API Export"
+
+[[contributes.commands]]
 id = "export-openapi"
 title = "API Export: 导出当前 Controller 为 OpenAPI JSON"
 category = "API Export"
@@ -152,6 +157,11 @@ submenu = "API Export"
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-api-curl"
+submenu = "API Export"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "generate-http"
 submenu = "API Export"
 
 [[contributes.menus]]

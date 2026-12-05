@@ -68,6 +68,59 @@ pub fn curl(doc: &ApiDoc, config: &Config) -> String {
     lines.join(" \\\n")
 }
 
+/// 生成 IDE HTTP Client 的 .http 文件内容。
+pub fn http_file(docs: &[ApiDoc], config: &Config) -> String {
+    let mut out = format!("@baseUrl = {}\n@token = \n", server_url(config));
+    for doc in docs {
+        let name = if doc.name.trim().is_empty() {
+            format!("{} {}", doc.method.as_str(), doc.path)
+        } else {
+            doc.name.trim().to_string()
+        };
+        let mut path = replace_path_vars(doc.path.clone(), &doc.path_params);
+        if !doc.query.is_empty() {
+            let pairs: Vec<String> = doc
+                .query
+                .iter()
+                .map(|param| format!("{}={}", url_encode(&param.name), url_encode(&param.value)))
+                .collect();
+            path.push(if path.contains('?') { '&' } else { '?' });
+            path.push_str(&pairs.join("&"));
+        }
+        out.push_str(&format!("\n### {name}\n{} {{{{baseUrl}}}}{path}\n", doc.method.as_str()));
+        let multipart = doc.is_multipart();
+        for header in doc.effective_headers() {
+            if multipart && header.name.eq_ignore_ascii_case("content-type") {
+                continue;
+            }
+            out.push_str(&format!("{}: {}\n", header.name, header.value));
+        }
+        if let Some(body) = &doc.body {
+            out.push('\n');
+            out.push_str(&schema::demo_json(body));
+            out.push('\n');
+        } else if multipart {
+            out.push_str("\n# multipart/form-data：请在 HTTP Client 里补文件字段\n");
+            for param in &doc.form {
+                if !param.is_file {
+                    out.push_str(&format!("{}={}\n", param.name, param.value));
+                }
+            }
+        } else if !doc.form.is_empty() {
+            out.push('\n');
+            let body = doc
+                .form
+                .iter()
+                .map(|param| format!("{}={}", param.name, param.value))
+                .collect::<Vec<_>>()
+                .join("&");
+            out.push_str(&body);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 fn replace_path_vars(mut url: String, params: &[Param]) -> String {
     for param in params {
         if param.value.is_empty() {
@@ -149,6 +202,20 @@ mod tests {
         let text = curl(&doc(), &config);
         assert!(text.contains("curl -X GET 'http://localhost:8080/api/users/1?verbose=true'"), "{text}");
         assert!(text.contains("-H 'X-Trace: abc'"));
+    }
+
+    #[test]
+    fn renders_http_file() {
+        let config = Config {
+            server_base_url: "http://localhost:8080".to_string(),
+            context_path: "/api".to_string(),
+            ..Config::default()
+        };
+        let text = http_file(&[doc()], &config);
+        assert!(text.contains("@baseUrl = http://localhost:8080/api"), "{text}");
+        assert!(text.contains("### 查询用户") || text.contains("### GET /users/{id}"), "{text}");
+        assert!(text.contains("GET {{baseUrl}}/users/1?verbose=true"), "{text}");
+        assert!(text.contains("X-Trace: abc"), "{text}");
     }
 
     #[test]

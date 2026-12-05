@@ -112,6 +112,7 @@ impl Plugin for ApiExport {
             "copy-api-path" => copy_at_caret(ctx, CopyKind::Path),
             "copy-api-url" => copy_at_caret(ctx, CopyKind::Url),
             "copy-api-curl" => copy_at_caret(ctx, CopyKind::Curl),
+            "generate-http" => generate_http(ctx),
             "export-selected" => self.open_picker(ctx),
             "export-yapi" => push_yapi(ctx, Scope::Current),
             "export-yapi-all" => push_yapi(ctx, Scope::Project),
@@ -820,6 +821,45 @@ fn write_method_group(
     let content = markdown::render_file(controller, docs, labels);
     analysis.project.write_file(&target, &content)?;
     Ok(relative)
+}
+
+fn generate_http(ctx: &Invocation) -> Result<Option<String>, Error> {
+    let config = Config::load();
+    if http::server_url(&config).is_empty() {
+        return report_failure(
+            "未配置服务器地址：Settings › Plugins › API Export › 导出。填好后点 Apply 再试。",
+        );
+    }
+    let task = host::begin_task("API Export: 生成 .http", true);
+    let Some(analysis) = analyze_caret(ctx, config, &task)? else {
+        return method_missing();
+    };
+    let Some((controller, desc, docs)) = analysis.groups.first() else {
+        return method_missing();
+    };
+    let root = analysis.project.root()?;
+    let controller_stem = markdown::file_stem(desc, controller);
+    let method_label = docs
+        .first()
+        .map(|doc| {
+            if doc.name.trim().is_empty() {
+                format!("{}_{}", doc.method.as_str(), doc.path)
+            } else {
+                doc.name.trim().to_string()
+            }
+        })
+        .unwrap_or_else(|| "method".to_string());
+    let method_stem = markdown::file_stem(&method_label, controller);
+    let relative = format!("{}/{}-{}.http", analysis.config.http_dir, controller_stem, method_stem);
+    let target = config::project_path(&root, &relative);
+    let content = http::http_file(docs, &analysis.config);
+    analysis.project.write_file(&target, &content).map_err(|error| {
+        Error::Failed(format!("无法写入 {target}（文件可能已打开且有未保存修改）：{error}"))
+    })?;
+    let body = format!("已生成 .http 文件：{relative}");
+    announce_file(NotificationLevel::Info, &body, &target);
+    let _ = host::open_editor(&target, None);
+    Ok(Some(body))
 }
 
 fn export_current_yapi(ctx: &Invocation) -> Result<Option<String>, Error> {
