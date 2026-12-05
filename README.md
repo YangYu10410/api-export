@@ -8,16 +8,16 @@
 
 ## ✅ 当前状态
 
-**已验证：`cargo check` / `cargo test` / wasm 打包全部通过。**
+**已验证：`cargo check` / `cargo test` / wasm 打包 / IDE 实装全部通过。**
 
 | 验证项 | 结果 |
 |---|---|
 | `rustc` / `cargo` | 1.100.1（`edition = "2024"`，`wasm32-wasip2` 已安装） |
 | SDK 依赖 | `openidea-plugin` tag `v0.1.57`（`ceb02085`）可拉取、可编译 |
 | `cargo check --all-targets` | 通过，0 warning |
-| `cargo test` | 154 个测试通过，0 失败，0 忽略 |
-| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 657,122 字节（v0.8.0） |
-| 装进 OpenIDEA 手点 6 个命令 | **尚未验证**，需要你在 IDE 里跑一遍 |
+| `cargo test` | 159 个测试通过，0 失败，0 忽略 |
+| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 759,214 字节（v0.8.0） |
+| 装进 OpenIDEA 实测 | 已验证：右键命令、OpenAPI、Postman、复制、`.http`、服务器端口推断 |
 
 0.6.0 起支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类级与方法级动词并集、`/**` 和 `{*path}` 的常见路径合并；解析失败会记 warning 并跳过该接口。0.7.0 起支持接口/父类方法映射继承：无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。0.7.1 起支持自定义组合注解（同文件/跨文件）、使用处参数覆盖，以及指向 `@RequestMapping` 的 `@AliasFor`。0.8.0 起支持 OpenAPI 3 JSON/YAML、Postman Collection、右键方法级 Markdown/YAPI、复制路径/URL/cURL 和生成 `.http`。
 

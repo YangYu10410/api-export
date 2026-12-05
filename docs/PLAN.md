@@ -7,14 +7,15 @@
 ## 0. 当前状态（2026-12）
 
 - **已验证：编译、测试、wasm 打包全部通过。** 环境 rustc/cargo 1.100.1；SDK `openidea-plugin` tag `v0.1.57`（`ceb02085`）。
-- `cargo check --all-targets` 0 warning；`cargo test` **154 passed / 0 failed / 0 ignored**；
-  `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（657,122 字节，组件头 `0d 00 01 00`）。
+- `cargo check --all-targets` 0 warning；`cargo test` **159 passed / 0 failed / 0 ignored**；
+  `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（759,214 字节，组件头 `0d 00 01 00`）。
 - 0.8.0：OpenAPI 3 JSON/YAML、Postman Collection v2.1、右键方法级 Markdown/YAPI、复制路径/URL/cURL、生成 `.http`；服务器地址留空时按项目 `application.*` 的 `server.port` 推断。
 - 0.7.1：支持自定义组合注解（同文件/跨文件）、使用处参数覆盖、指向 `@RequestMapping` 的 `@AliasFor`。
 - 0.7.0：支持接口/父类方法映射继承；无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。
 - 0.6.0：支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类/方法动词去重并集、Spring PathPattern 常见路径合并；解析失败记 warning 并跳过。
 - 0.4.1：第三方分页容器改为约定形态（Spring Data `Page` / `Slice`、MyBatis-Plus `IPage` / `Page`）；新增「类型结构」`typeShapes` 配置，可补外部/父类/请求参数的字段；修复 YAPI 分类列表为空导致重复创建同名分类；设置页拆分为常规 / 类型结构 / YAPI / Markdown。
-- **仍未验证**：把插件装进 OpenIDEA，手点 6 个命令（M1 的后半段）、真实项目手测（M6）。
+- **已验证**：装进 OpenIDEA，实测右键命令、OpenAPI/Postman、复制路径/URL/cURL、`.http` 和服务器端口推断。
+- **未验证**：与 IDEA + easy-yapi 的逐项输出对比、200 文件解析基准。
 
 ### 首次编译实际遇到的问题（已修，留档）
 
@@ -178,9 +179,9 @@ JSON Schema 数组元素丢枚举值、同一文件多个 Controller 时只导�
 - [x] `cargo check` 通过（首个里程碑的**唯一**硬门槛）
 
 ### M1 — 骨架可装
-- [x] `cargo build --release --target wasm32-wasip2` 产出 wasm（`dist/plugin.wasm`，470,406 字节）
-- [ ] `plugin.toml` / `settings/*.schema.json` 通过 IDE 的安装校验（`Install Plugin from Disk…` 或 `openidea-plugin check`）
-- [ ] 6 个命令在 Find Action 里可见、可执行（返回占位提示也算通过）
+- [x] `cargo build --release --target wasm32-wasip2` 产出 wasm（`dist/plugin.wasm`，759,214 字节）
+- [x] `plugin.toml` / `settings/*.schema.json` 通过 IDE 的安装校验（`Install Plugin from Disk…` 或 `openidea-plugin check`）
+- [x] 右键菜单与关键命令在 IDE 里可见、可执行
 
 ### M2 — Java 解析
 - [x] `tests/java_parse.rs` 覆盖：嵌套泛型、record、enum、内部类、数组/可变参数、多行注解、Javadoc
@@ -199,9 +200,10 @@ JSON Schema 数组元素丢枚举值、同一文件多个 Controller 时只导�
 - [x] cat 查找命中后不再 `add_cat`（同一进程内缓存）
 
 ### M6 — 打磨
-- [ ] 任务进度、Output 通道、中文错误文案（进度补满格已修，整体仍待 IDE 手测）
+- [x] 任务进度、Output 通道、中文错误文案（已随 0.8.0 实装验证）
 - [x] README 与本文更新为"已验证"状态
-- [ ] 在真实 Spring 项目手测 4 个导出命令，与 IDEA + easy-yapi 的结果对比
+- [x] 在真实 Spring 项目手测导出命令（Markdown / YAPI / OpenAPI / Postman / 复制 / `.http`）
+- [ ] 与 IDEA + easy-yapi 的输出做逐项对比
 
 ## 6. 验收标准
 
@@ -228,7 +230,7 @@ JSON Schema 数组元素丢枚举值、同一文件多个 Controller 时只导�
 | 维度 | easy-yapi 2.8.3 | 本插件 |
 |---|---|---|
 | 规则配置 | `.easy.api.config` + Groovy 脚本 | 仅设置项；不读配置文件 |
-| 通道 | Yapi / Postman / Markdown / cURL / HttpClient | 仅 Markdown + YAPI |
+| 通道 | Yapi / Postman / Markdown / cURL / HttpClient | Markdown / YAPI / OpenAPI / Postman / cURL / `.http` |
 | 框架 | Spring / JAX-RS / Feign / Actuator / gRPC | 仅 Spring MVC |
 | 语言 | Java / Kotlin | 仅 Java |
 | 幂等 | 4 种模式 + 字段 diff | 交给 YAPI 的 path+method 去重 |
