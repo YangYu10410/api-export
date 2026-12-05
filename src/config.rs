@@ -12,6 +12,11 @@ pub const TOKEN_KEY: &str = "yapiToken";
 pub const OUTPUT_CHANNEL: &str = "API Export";
 /// Markdown 默认输出目录。
 pub const DEFAULT_MARKDOWN_DIR: &str = "docs";
+pub const DEFAULT_OPENAPI_DIR: &str = "openapi";
+pub const DEFAULT_POSTMAN_DIR: &str = "postman";
+pub const DEFAULT_HTTP_DIR: &str = "http";
+pub const DEFAULT_API_TITLE: &str = "API Export";
+pub const DEFAULT_API_VERSION: &str = "1.0.0";
 /// 默认展开深度。
 pub const DEFAULT_MAX_DEPTH: usize = 10;
 
@@ -25,6 +30,15 @@ pub struct Config {
     pub controller_annotations: Vec<String>,
     /// 用户配置的类型结构 JSON（`typeShapes` 设置项原文）。
     pub type_shapes: String,
+    /// 接口服务器地址，例如 `http://localhost:8080`。
+    pub server_base_url: String,
+    /// Spring context-path，例如 `/api`。
+    pub context_path: String,
+    pub api_title: String,
+    pub api_version: String,
+    pub openapi_dir: String,
+    pub postman_dir: String,
+    pub http_dir: String,
 }
 
 impl Default for Config {
@@ -37,6 +51,13 @@ impl Default for Config {
             max_depth: DEFAULT_MAX_DEPTH,
             controller_annotations: default_annotations(),
             type_shapes: String::new(),
+            server_base_url: String::new(),
+            context_path: String::new(),
+            api_title: DEFAULT_API_TITLE.to_string(),
+            api_version: DEFAULT_API_VERSION.to_string(),
+            openapi_dir: DEFAULT_OPENAPI_DIR.to_string(),
+            postman_dir: DEFAULT_POSTMAN_DIR.to_string(),
+            http_dir: DEFAULT_HTTP_DIR.to_string(),
         }
     }
 }
@@ -69,6 +90,34 @@ impl Config {
                 if parsed.is_empty() { default.controller_annotations } else { parsed }
             },
             type_shapes: host::setting_string("typeShapes").unwrap_or_default(),
+            server_base_url: host::setting_string("serverBaseUrl")
+                .unwrap_or_default()
+                .trim()
+                .trim_end_matches('/')
+                .to_string(),
+            context_path: normalize_context_path(
+                &host::setting_string("contextPath").unwrap_or_default(),
+            ),
+            api_title: {
+                let raw = host::setting_string("apiTitle").unwrap_or_default();
+                if raw.trim().is_empty() { DEFAULT_API_TITLE.to_string() } else { raw.trim().to_string() }
+            },
+            api_version: {
+                let raw = host::setting_string("apiVersion").unwrap_or_default();
+                if raw.trim().is_empty() { DEFAULT_API_VERSION.to_string() } else { raw.trim().to_string() }
+            },
+            openapi_dir: normalize_dir_or(
+                &host::setting_string("openapiDir").unwrap_or_default(),
+                DEFAULT_OPENAPI_DIR,
+            ),
+            postman_dir: normalize_dir_or(
+                &host::setting_string("postmanDir").unwrap_or_default(),
+                DEFAULT_POSTMAN_DIR,
+            ),
+            http_dir: normalize_dir_or(
+                &host::setting_string("httpDir").unwrap_or_default(),
+                DEFAULT_HTTP_DIR,
+            ),
         }
     }
 }
@@ -79,9 +128,20 @@ fn default_annotations() -> Vec<String> {
 
 /// 规范化输出目录：统一 `/`、去掉首尾 `/`、空则用 `docs`。
 pub fn normalize_dir(raw: &str) -> String {
+    normalize_dir_or(raw, DEFAULT_MARKDOWN_DIR)
+}
+
+pub fn normalize_dir_or(raw: &str, fallback: &str) -> String {
     let trimmed = raw.trim().replace('\\', "/");
     let trimmed = trimmed.trim_matches('/').trim();
-    if trimmed.is_empty() { DEFAULT_MARKDOWN_DIR.to_string() } else { trimmed.to_string() }
+    if trimmed.is_empty() { fallback.to_string() } else { trimmed.to_string() }
+}
+
+/// context-path 统一成 `/api` 这种形式，空值保持空。
+pub fn normalize_context_path(raw: &str) -> String {
+    let trimmed = raw.trim().replace('\\', "/");
+    let trimmed = trimmed.trim_matches('/');
+    if trimmed.is_empty() { String::new() } else { format!("/{trimmed}") }
 }
 
 /// 解析 `@RestController,@Controller`；去掉 `@` 与前后的空白，空项忽略。

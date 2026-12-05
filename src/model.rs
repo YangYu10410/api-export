@@ -159,6 +159,8 @@ pub struct Param {
     pub value: String,
     pub desc: String,
     pub required: bool,
+    /// 参数 schema 类型（OpenAPI / cURL 用）。
+    pub kind: Kind,
     /// 仅 form 有效：`MultipartFile` 这类文件字段。
     pub is_file: bool,
 }
@@ -237,6 +239,7 @@ impl ApiDoc {
                         value: ct.to_string(),
                         desc: String::new(),
                         required: false,
+                        kind: Kind::String,
                         is_file: false,
                     },
                 );

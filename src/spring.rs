@@ -8,7 +8,7 @@ use crate::constant;
 use crate::java::index::Hit;
 use crate::java::parser::{ClassInfo, ClassKind, MethodDecl, ParamDecl};
 use crate::java::TypeIndex;
-use crate::model::{Annotation, ApiDoc, ArgValue, Field, HttpMethod, Param, TypeRef};
+use crate::model::{Annotation, ApiDoc, ArgValue, Field, HttpMethod, Kind, Param, TypeRef};
 use crate::resolve::{is_file_type, is_simple_type, Resolver, DEFAULT_REQUIRED_ANNOTATIONS};
 use crate::type_shape::TypeShapes;
 
@@ -289,6 +289,7 @@ impl<'a> Spring<'a> {
                 value: default_value(ann),
                 desc: describe_param(param, method, &name),
                 required: param_required(param, Some(ann)),
+                kind: param_kind(&param.ty),
                 is_file: false,
             };
             doc.headers.push(header);
@@ -302,6 +303,7 @@ impl<'a> Spring<'a> {
                 value: String::new(),
                 desc: describe_param(param, method, &name),
                 required: true,
+                kind: param_kind(&param.ty),
                 is_file: false,
             });
             return;
@@ -326,6 +328,7 @@ impl<'a> Spring<'a> {
                     value: String::new(),
                     desc: describe_param(param, method, &name),
                     required: param_required(param, Some(ann)),
+                    kind: Kind::String,
                     is_file: true,
                 });
                 return;
@@ -335,6 +338,7 @@ impl<'a> Spring<'a> {
                 value: default_value(ann),
                 desc: describe_param(param, method, &name),
                 required: param_required(param, Some(ann)),
+                kind: param_kind(&param.ty),
                 is_file: false,
             });
             return;
@@ -347,6 +351,7 @@ impl<'a> Spring<'a> {
                 value: String::new(),
                 desc: describe_param(param, method, &name),
                 required: param_required(param, Some(ann)),
+                kind: Kind::String,
                 is_file: true,
             });
             return;
@@ -358,6 +363,7 @@ impl<'a> Spring<'a> {
                 value: String::new(),
                 desc: describe_param(param, method, &param.name),
                 required: param_required(param, None),
+                kind: Kind::String,
                 is_file: true,
             });
             return;
@@ -370,6 +376,7 @@ impl<'a> Spring<'a> {
                 value: String::new(),
                 desc: describe_param(param, method, &param.name),
                 required: param_required(param, None),
+                kind: param_kind(&param.ty),
                 is_file: false,
             });
             return;
@@ -398,6 +405,7 @@ impl<'a> Spring<'a> {
                     field.desc.clone()
                 },
                 required: field.required,
+                kind: field.kind.clone(),
                 is_file: false,
             };
             if as_form {
@@ -738,6 +746,37 @@ fn param_required(param: &ParamDecl, ann: Option<&Annotation>) -> bool {
         return true;
     }
     ann.and_then(|a| a.boolean("required")).unwrap_or(true)
+}
+
+fn param_kind(ty: &TypeRef) -> Kind {
+    if ty.dims > 0 {
+        return Kind::Array(Box::new(scalar_kind(ty)));
+    }
+    match ty.simple_name() {
+        "Optional" => ty
+            .args
+            .first()
+            .and_then(|arg| arg.as_type())
+            .map(param_kind)
+            .unwrap_or(Kind::String),
+        "List" | "Set" | "Collection" | "Iterable" | "ArrayList" | "LinkedList" | "HashSet" => {
+            let inner = ty.args.first().and_then(|arg| arg.as_type()).map(param_kind).unwrap_or(Kind::String);
+            Kind::Array(Box::new(inner))
+        }
+        _ => scalar_kind(ty),
+    }
+}
+
+fn scalar_kind(ty: &TypeRef) -> Kind {
+    match ty.simple_name() {
+        "byte" | "short" | "int" | "Byte" | "Short" | "Integer" => Kind::Int,
+        "long" | "Long" => Kind::Long,
+        "float" | "double" | "Float" | "Double" | "BigDecimal" => Kind::Number,
+        "boolean" | "Boolean" => Kind::Boolean,
+        "Map" | "HashMap" | "LinkedHashMap" => Kind::Map,
+        "Object" => Kind::Object,
+        _ => Kind::String,
+    }
 }
 
 /// `defaultValue` 里 Spring 用一个含控制字符的哨兵表示"没有默认值"。

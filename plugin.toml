@@ -55,6 +55,16 @@ title = "API Export: 推送全部 Controller 到 YAPI"
 category = "API Export"
 
 [[contributes.commands]]
+id = "export-openapi"
+title = "API Export: 导出当前 Controller 为 OpenAPI JSON"
+category = "API Export"
+
+[[contributes.commands]]
+id = "export-openapi-all"
+title = "API Export: 导出全部 Controller 为 OpenAPI JSON"
+category = "API Export"
+
+[[contributes.commands]]
 id = "set-yapi-token"
 title = "API Export: 设置 YAPI Token"
 category = "API Export"
@@ -105,6 +115,14 @@ command = "export-yapi-all"
 
 [[contributes.menus]]
 menu = "tools"
+command = "export-openapi"
+
+[[contributes.menus]]
+menu = "tools"
+command = "export-openapi-all"
+
+[[contributes.menus]]
+menu = "tools"
 command = "set-yapi-token"
 
 # 选择导出用的面板：Ctrl+Alt+E 会把接口列表载入这里并拉到前面。
@@ -136,6 +154,11 @@ title = "API Export"
 id = "general"
 title = "常规"
 schema = "settings/general.schema.json"
+
+[[contributes.settings.pages]]
+id = "export"
+title = "导出"
+schema = "settings/export.schema.json"
 
 [[contributes.settings.pages]]
 id = "type-shapes"

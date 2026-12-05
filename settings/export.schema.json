@@ -1,0 +1,44 @@
+{
+  "properties": {
+    "serverBaseUrl": {
+      "type": "string",
+      "title": "服务器地址",
+      "description": "接口服务器，例如 http://localhost:8080。用于 OpenAPI servers、完整 URL、cURL 和 .http。",
+      "default": ""
+    },
+    "contextPath": {
+      "type": "string",
+      "title": "Context Path",
+      "description": "Spring context-path，例如 /api；没有就留空。",
+      "default": ""
+    },
+    "apiTitle": {
+      "type": "string",
+      "title": "OpenAPI 标题",
+      "default": "API Export"
+    },
+    "apiVersion": {
+      "type": "string",
+      "title": "OpenAPI 版本",
+      "default": "1.0.0"
+    },
+    "openapiDir": {
+      "type": "string",
+      "title": "OpenAPI 输出目录",
+      "description": "相对项目根目录，默认 openapi。",
+      "default": "openapi"
+    },
+    "postmanDir": {
+      "type": "string",
+      "title": "Postman 输出目录",
+      "description": "相对项目根目录，默认 postman。",
+      "default": "postman"
+    },
+    "httpDir": {
+      "type": "string",
+      "title": ".http 输出目录",
+      "description": "相对项目根目录，默认 http。",
+      "default": "http"
+    }
+  }
+}
