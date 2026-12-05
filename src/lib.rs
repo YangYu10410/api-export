@@ -476,6 +476,11 @@ function visible() {
   const kw = qEl.value.trim().toLowerCase();
   return ITEMS.filter(it => !kw || (it.n + ' ' + it.m + ' ' + it.p).toLowerCase().includes(kw));
 }
+// 按钮文案只看当前筛选结果；手动勾选也要同步，避免“全选”实际执行全不选。
+function syncAllLabel() {
+  const shown = visible();
+  allEl.textContent = shown.length && shown.every(it => chosen.has(it.i)) ? '全不选' : '全选';
+}
 function draw() {
   const shown = visible();
   listEl.innerHTML = '';
@@ -485,7 +490,10 @@ function draw() {
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.checked = chosen.has(it.i);
-    cb.addEventListener('change', () => { cb.checked ? chosen.add(it.i) : chosen.delete(it.i); });
+    cb.addEventListener('change', () => {
+      cb.checked ? chosen.add(it.i) : chosen.delete(it.i);
+      syncAllLabel();
+    });
     const n = document.createElement('span');
     n.className = 'n';
     n.textContent = it.n;
@@ -495,8 +503,7 @@ function draw() {
     row.append(cb, n, mp);
     listEl.appendChild(row);
   });
-  // 只按当前筛选结果判断，被隐藏项的选择不参与。
-  allEl.textContent = shown.length && shown.every(it => chosen.has(it.i)) ? '全不选' : '全选';
+  syncAllLabel();
 }
 qEl.addEventListener('input', draw);
 allEl.addEventListener('click', () => {
