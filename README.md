@@ -16,10 +16,10 @@
 | SDK 依赖 | `openidea-plugin` tag `v0.1.57`（`ceb02085`）可拉取、可编译 |
 | `cargo check --all-targets` | 通过，0 warning |
 | `cargo test` | 159 个测试通过，0 失败，0 忽略 |
-| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 759,214 字节（v0.8.0） |
+| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 759,220 字节（v0.8.1） |
 | 装进 OpenIDEA 实测 | 已验证：右键命令、OpenAPI、Postman、复制、`.http`、服务器端口推断 |
 
-0.6.0 起支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类级与方法级动词并集、`/**` 和 `{*path}` 的常见路径合并；解析失败会记 warning 并跳过该接口。0.7.0 起支持接口/父类方法映射继承：无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。0.7.1 起支持自定义组合注解（同文件/跨文件）、使用处参数覆盖，以及指向 `@RequestMapping` 的 `@AliasFor`。0.8.0 起支持 OpenAPI 3 JSON/YAML、Postman Collection、右键方法级 Markdown/YAPI、复制路径/URL/cURL 和生成 `.http`。
+0.6.0 起支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类级与方法级动词并集、`/**` 和 `{*path}` 的常见路径合并；解析失败会记 warning 并跳过该接口。0.7.0 起支持接口/父类方法映射继承：无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。0.7.1 起支持自定义组合注解（同文件/跨文件）、使用处参数覆盖，以及指向 `@RequestMapping` 的 `@AliasFor`。0.8.0 起支持 OpenAPI 3 JSON/YAML、Postman Collection、右键方法级 Markdown/YAPI、复制路径/URL/cURL 和生成 `.http`。0.8.1 起插件 id 改为 `yangyu.api-export`，发布签名包上架 OpenIDEA 社区市场（无功能改动）。
 
 首次编译的真实问题只有 4 处（生命周期标注、临时值借用、路径拼接、Javadoc 被跳过），与最初预判的
 "SDK 签名对不上"无关：`Project` / `host` / `Task` / `HttpRequest` / `Error` 的用法与 v0.1.57 完全一致。
@@ -48,9 +48,10 @@ cp target/wasm32-wasip2/release/api_export.wasm dist/plugin.wasm
 
 # 3. 安装（二选一）
 #    方式 A：打包成 .oiplugin 再装（推荐，最小）
-#      dist/local.api-export-<版本>.oiplugin 已由 `cargo test` 之外的打包步骤生成；
+#      dist/<id>-<版本>.oiplugin 由打包步骤生成（id 现在是 yangyu.api-export）；
 #      IDE 里 Settings › Plugins › Install Plugin from Package File… 选它。
 #      未签名包会提示一次警告，正常继续即可。
+#    —— 上架 OpenIDEA 社区市场后，也可在 Settings › Plugins › Available 搜 "API Export" 安装。
 #    方式 B：目录式，改完直接 Reload（开发时用）
 #      openidea-plugin link .        # 把本目录登记为 linked 插件
 #      之后改代码 → openidea-plugin build 或 cargo build → Settings › Plugins › Reload

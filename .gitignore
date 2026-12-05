@@ -6,6 +6,9 @@
 /dist/*
 !/dist/.gitkeep
 
+# 密钥：publisher 私钥不提交
+*.key
+
 # 编辑器
 .idea/
 .openidea/
