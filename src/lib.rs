@@ -1355,6 +1355,26 @@ public class Ctl {
     }
 
     #[test]
+    fn closure_type_names_include_composed_annotation_owner() {
+        let unit = parse_unit(
+            "/p/com/acme/Ctl.java",
+            r#"
+package com.acme;
+
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+public class Ctl {
+    @MyGet("/x")
+    public String x() { return ""; }
+}
+"#,
+        );
+        let names = type_names(&unit);
+        assert!(names.contains(&"MyGet".to_string()), "{names:?}");
+    }
+
+    #[test]
     fn export_summary_mentions_failures() {
         assert_eq!(export_summary(3, 0, 3, 10), "共 3 个 Controller、10 个接口，写入 3 个文件。");
         assert_eq!(export_summary(2, 1, 3, 10), "2 个成功，1 个失败；详情见 Output › API Export。");

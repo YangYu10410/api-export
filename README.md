@@ -15,11 +15,11 @@
 | `rustc` / `cargo` | 1.100.1（`edition = "2024"`，`wasm32-wasip2` 已安装） |
 | SDK 依赖 | `openidea-plugin` tag `v0.1.57`（`ceb02085`）可拉取、可编译 |
 | `cargo check --all-targets` | 通过，0 warning |
-| `cargo test` | 135 个测试通过，0 失败，0 忽略 |
-| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 491,336 字节（v0.7.0） |
+| `cargo test` | 143 个测试通过，0 失败，0 忽略 |
+| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 496,260 字节（v0.7.1） |
 | 装进 OpenIDEA 手点 6 个命令 | **尚未验证**，需要你在 IDE 里跑一遍 |
 
-0.6.0 起支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类级与方法级动词并集、`/**` 和 `{*path}` 的常见路径合并；解析失败会记 warning 并跳过该接口。0.7.0 起支持接口/父类方法映射继承：无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。
+0.6.0 起支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类级与方法级动词并集、`/**` 和 `{*path}` 的常见路径合并；解析失败会记 warning 并跳过该接口。0.7.0 起支持接口/父类方法映射继承：无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。0.7.1 起支持自定义组合注解（同文件/跨文件）、使用处参数覆盖，以及指向 `@RequestMapping` 的 `@AliasFor`。
 
 首次编译的真实问题只有 4 处（生命周期标注、临时值借用、路径拼接、Javadoc 被跳过），与最初预判的
 "SDK 签名对不上"无关：`Project` / `host` / `Task` / `HttpRequest` / `Error` 的用法与 v0.1.57 完全一致。
@@ -159,6 +159,10 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 - 只支持 Spring MVC 注解，不支持 JAX-RS / Feign / Dubbo / gRPC / Actuator。
 - 接口/父类方法映射会继承：无注解 override 继承祖先映射，自身映射优先；多个接口声明同一方法映射时取 class_chain 里第一个并记 warning。
 - 无注解 override 只继承方法级映射；接口方法参数上的 `@PathVariable` / `@RequestBody` 等不会自动复制到实现方法，需要在实现方法上重新标注。
+- 组合注解的 `@AliasFor` 只支持指向 `@RequestMapping` 的 `path` / `method`；指向 `@GetMapping` 等其他目标、以及深层别名链不做。
+- 组合注解的元注解递归最多 3 层；检测到循环或非映射注解时忽略。
+- 组合注解元素的 `default` 值不参与合并；路径/方法需要在元注解或使用处显式写出。
+- 只解析项目源码里的注解声明；第三方 JAR 里的组合注解不解析。
 - 路径常量只支持 `static final String` / 接口常量 / `+` 拼接；方法调用、三元表达式、非 String 常量会 warning 并跳过。
 - 路径合并支持类路径 `/api/**`、`/api/*` 的前缀；根 `/**` + 方法路径、类路径 `{*var}` + 非空方法路径、`/*.html` 扩展名模式暂不支持，会 warning 并跳过。
 - 不读取 `.easy.api.config` 与 Groovy 规则脚本；需要自定义时改插件设置或提 issue。

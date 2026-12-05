@@ -562,3 +562,265 @@ public class UserController implements UserApi {}
     let response = docs[0].response.as_ref().expect("response");
     assert_eq!(response.children[0].name, "name");
 }
+
+
+#[test]
+fn same_file_composed_annotation_is_exported() {
+    let sources = [(
+        "/p/com/acme/Ctl.java",
+        r#"package com.acme;
+
+import java.lang.annotation.*;
+import org.springframework.web.bind.annotation.*;
+
+@Target(ElementType.METHOD)
+@Retention(RetentionPolicy.RUNTIME)
+@GetMapping
+@interface MyGet {
+    String[] value() default {};
+}
+
+@RestController
+@RequestMapping("/api")
+public class Ctl {
+    @MyGet("/alias")
+    public String alias() { return ""; }
+}
+"#,
+    )];
+    let (docs, warnings) = analyze(&sources, "com.acme.Ctl");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].method, HttpMethod::Get);
+    assert_eq!(docs[0].path, "/api/alias");
+}
+
+#[test]
+fn cross_file_composed_annotation_with_alias_for_path() {
+    let sources = [
+        (
+            "/p/com/acme/ann/MyRequest.java",
+            r#"package com.acme.ann;
+
+import java.lang.annotation.*;
+import org.springframework.core.annotation.AliasFor;
+import org.springframework.web.bind.annotation.*;
+
+@Target(ElementType.METHOD)
+@Retention(RetentionPolicy.RUNTIME)
+@RequestMapping(method = RequestMethod.GET)
+public @interface MyRequest {
+    @AliasFor(annotation = RequestMapping.class, attribute = "path")
+    String[] uri() default {};
+}
+"#,
+        ),
+        (
+            "/p/com/acme/Ctl.java",
+            r#"package com.acme;
+
+import com.acme.ann.MyRequest;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api")
+public class Ctl {
+    @MyRequest(uri = "/alias")
+    public String alias() { return ""; }
+}
+"#,
+        ),
+    ];
+    let (docs, warnings) = analyze(&sources, "com.acme.Ctl");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].method, HttpMethod::Get);
+    assert_eq!(docs[0].path, "/api/alias");
+}
+
+#[test]
+fn alias_for_method_is_merged_into_meta_mapping() {
+    let sources = [
+        (
+            "/p/com/acme/ann/MyMethod.java",
+            r#"package com.acme.ann;
+
+import java.lang.annotation.*;
+import org.springframework.core.annotation.AliasFor;
+import org.springframework.web.bind.annotation.*;
+
+@Target(ElementType.METHOD)
+@Retention(RetentionPolicy.RUNTIME)
+@RequestMapping(path = "/method")
+public @interface MyMethod {
+    @AliasFor(annotation = RequestMapping.class, attribute = "method")
+    RequestMethod[] method() default {};
+}
+"#,
+        ),
+        (
+            "/p/com/acme/Ctl.java",
+            r#"package com.acme;
+
+import com.acme.ann.MyMethod;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api")
+public class Ctl {
+    @MyMethod(method = RequestMethod.POST)
+    public String post() { return ""; }
+}
+"#,
+        ),
+    ];
+    let (docs, warnings) = analyze(&sources, "com.acme.Ctl");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].method, HttpMethod::Post);
+    assert_eq!(docs[0].path, "/api/method");
+}
+
+#[test]
+fn class_level_composed_annotation_is_exported() {
+    let sources = [(
+        "/p/com/acme/Ctl.java",
+        r#"package com.acme;
+
+import java.lang.annotation.*;
+import org.springframework.web.bind.annotation.*;
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@RequestMapping
+@interface MyController {
+    String[] value() default {};
+}
+
+@RestController
+@MyController("/api")
+public class Ctl {
+    @GetMapping("/users")
+    public String users() { return ""; }
+}
+"#,
+    )];
+    let (docs, warnings) = analyze(&sources, "com.acme.Ctl");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].path, "/api/users");
+}
+
+#[test]
+fn non_mapping_annotation_is_ignored() {
+    let sources = [(
+        "/p/com/acme/Ctl.java",
+        r#"package com.acme;
+
+import java.lang.annotation.*;
+import org.springframework.web.bind.annotation.*;
+
+@Target({ElementType.TYPE, ElementType.METHOD})
+@Retention(RetentionPolicy.RUNTIME)
+@interface Marker {}
+
+@RestController
+public class Ctl {
+    @Marker
+    public String notEndpoint() { return ""; }
+
+    @GetMapping("/x")
+    public String x() { return ""; }
+}
+"#,
+    )];
+    let (docs, warnings) = analyze(&sources, "com.acme.Ctl");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].path, "/x");
+}
+
+#[test]
+fn nested_composed_annotation_is_resolved() {
+    let sources = [(
+        "/p/com/acme/Ctl.java",
+        r#"package com.acme;
+
+import java.lang.annotation.*;
+import org.springframework.web.bind.annotation.*;
+
+@Target(ElementType.METHOD)
+@Retention(RetentionPolicy.RUNTIME)
+@GetMapping
+@interface MyGet {
+    String[] value() default {};
+}
+
+@Target(ElementType.METHOD)
+@Retention(RetentionPolicy.RUNTIME)
+@MyGet
+@interface NestedGet {
+    String[] value() default {};
+}
+
+@RestController
+@RequestMapping("/api")
+public class Ctl {
+    @NestedGet("/nested")
+    public String nested() { return ""; }
+}
+"#,
+    )];
+    let (docs, warnings) = analyze(&sources, "com.acme.Ctl");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].method, HttpMethod::Get);
+    assert_eq!(docs[0].path, "/api/nested");
+}
+
+
+#[test]
+fn composed_annotation_meta_constant_uses_declaration_context() {
+    let sources = [
+        (
+            "/p/com/acme/ann/Paths.java",
+            r#"package com.acme.ann;
+
+public interface Paths {
+    String BASE = "/base";
+}
+"#,
+        ),
+        (
+            "/p/com/acme/ann/MyRequest.java",
+            r#"package com.acme.ann;
+
+import java.lang.annotation.*;
+import org.springframework.web.bind.annotation.*;
+
+@Target(ElementType.METHOD)
+@Retention(RetentionPolicy.RUNTIME)
+@RequestMapping(Paths.BASE)
+public @interface MyRequest {}
+"#,
+        ),
+        (
+            "/p/com/acme/web/Ctl.java",
+            r#"package com.acme.web;
+
+import com.acme.ann.MyRequest;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+public class Ctl {
+    @MyRequest
+    public String x() { return ""; }
+}
+"#,
+        ),
+    ];
+    let (docs, warnings) = analyze(&sources, "com.acme.web.Ctl");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].path, "/base");
+}

@@ -41,6 +41,19 @@
 - 常量按声明映射的类解析，不按最终 Controller 解析。
 - 重载方法不合并；不同参数签名分别导出。
 
+### 1.2.2 组合注解
+
+- 直接映射注解：`@GetMapping` / `@PostMapping` / `@PutMapping` / `@DeleteMapping` / `@PatchMapping` / `@RequestMapping`。
+- 自定义注解的声明上带上述映射注解时，按组合注解处理。
+- 支持同文件与跨文件注解声明；按注解的 import / 同包规则解析。
+- 元注解递归最多 3 层；检测到循环或找不到映射时忽略该注解。
+- 使用处的 `value` / `path` / `method` 覆盖元注解上的值。
+- `@AliasFor` 只支持指向 `@RequestMapping` 的 `attribute`（`path` / `method` 等）；指向其他注解的别名不处理。
+- 同一元素上有多个映射注解时取源码顺序第一个；普通非映射注解不参与。
+- 注解元素的 `default` 值不参与合并；路径/方法必须显式写在元注解或使用处。
+- 只解析项目源码里的注解声明；第三方 JAR 里的组合注解不解析。
+- 无法解析的组合注解按「没有映射」处理，不阻断其他接口。
+
 ### 1.3 HTTP 方法
 1. `@Get/Post/Put/Delete/PatchMapping` → 对应方法（按注解名）。
 2. `@RequestMapping(method = RequestMethod.X)` → 取全部枚举值；兼容 `method = {RequestMethod.GET, ...}`。

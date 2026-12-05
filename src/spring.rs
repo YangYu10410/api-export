@@ -2,8 +2,11 @@
 //!
 //! 规则见 `docs/SPEC.md` §1；这里的实现刻意保持"只看声明"，不做类型推断。
 
+use std::collections::BTreeMap;
+
 use crate::constant;
-use crate::java::parser::{ClassInfo, MethodDecl, ParamDecl};
+use crate::java::index::Hit;
+use crate::java::parser::{ClassInfo, ClassKind, MethodDecl, ParamDecl};
 use crate::java::TypeIndex;
 use crate::model::{Annotation, ApiDoc, ArgValue, Field, HttpMethod, Param, TypeRef};
 use crate::resolve::{is_file_type, is_simple_type, Resolver, DEFAULT_REQUIRED_ANNOTATIONS};
@@ -54,7 +57,7 @@ pub struct Spring<'a> {
 /// 一个待导出的方法：方法声明、映射注解、注解所属类、类型解析上下文。
 struct MappedMethod<'a> {
     method: &'a MethodDecl,
-    mapping: &'a Annotation,
+    mapping: Annotation,
     mapping_owner: &'a ClassInfo,
     type_context: &'a ClassInfo,
 }
@@ -88,8 +91,8 @@ impl<'a> Spring<'a> {
         let class_mapping = class_mapping(self.index, class);
 
         let mut class_paths = vec![String::new()];
-        if let Some((mapping, owner)) = class_mapping {
-            match self.resolve_paths(mapping, owner) {
+        if let Some((mapping, owner)) = &class_mapping {
+            match self.resolve_paths(mapping, *owner) {
                 Ok(paths) if !paths.is_empty() => class_paths = paths,
                 Ok(_) => {}
                 Err(error) => {
@@ -103,7 +106,7 @@ impl<'a> Spring<'a> {
         for mapped in self.mapped_methods(class, &mut warnings) {
             let MappedMethod { method, mapping, mapping_owner, type_context } = mapped;
 
-            let method_paths = match self.resolve_paths(mapping, mapping_owner) {
+            let method_paths = match self.resolve_paths(&mapping, mapping_owner) {
                 Ok(paths) if !paths.is_empty() => paths,
                 Ok(_) => vec![String::new()],
                 Err(error) => {
@@ -111,7 +114,7 @@ impl<'a> Spring<'a> {
                     continue;
                 }
             };
-            let methods = http_methods(mapping, class_mapping.map(|(mapping, _)| mapping));
+            let methods = http_methods(&mapping, class_mapping.as_ref().map(|(mapping, _)| mapping));
 
             for class_path in &class_paths {
                 for method_path in &method_paths {
@@ -159,7 +162,7 @@ impl<'a> Spring<'a> {
             if method.ret.is_none() {
                 continue;
             }
-            if let Some(mapping) = method_mapping(method) {
+            if let Some(mapping) = method_mapping(method, class, self.index) {
                 out.push(MappedMethod {
                     method,
                     mapping,
@@ -179,7 +182,7 @@ impl<'a> Spring<'a> {
                 if method.ret.is_none() {
                     continue;
                 }
-                let Some(mapping) = method_mapping(method) else { continue };
+                let Some(mapping) = method_mapping(method, ancestor, self.index) else { continue };
 
                 if let Some(own) = class
                     .methods
@@ -187,7 +190,7 @@ impl<'a> Spring<'a> {
                     .find(|own| own.ret.is_some() && same_signature(own, method))
                     .or_else(|| unique_arity_candidate(class, method))
                 {
-                    if method_mapping(own).is_some() {
+                    if method_mapping(own, class, self.index).is_some() {
                         continue;
                     }
                     if let Some(existing) = out.iter().find(|mapped| same_signature(mapped.method, own)) {
@@ -414,15 +417,145 @@ impl<'a> Spring<'a> {
     }
 }
 
-fn class_mapping<'a>(index: &'a TypeIndex, class: &'a ClassInfo) -> Option<(&'a Annotation, &'a ClassInfo)> {
-    index
-        .class_chain(class)
-        .into_iter()
-        .find_map(|node| node.annotation("RequestMapping").map(|mapping| (mapping, node)))
+fn class_mapping<'a, 'b>(
+    index: &'a TypeIndex,
+    class: &'b ClassInfo,
+) -> Option<(Annotation, &'b ClassInfo)>
+where
+    'a: 'b,
+{
+    index.class_chain(class).into_iter().find_map(|node| {
+        node.annotations.iter().find_map(|annotation| {
+            resolve_mapping_annotation(annotation, node, index).map(|mapping| (mapping, node))
+        })
+    })
 }
 
-fn method_mapping(method: &MethodDecl) -> Option<&Annotation> {
-    method.annotations.iter().find(|a| MAPPING_ANNOTATIONS.contains(&a.simple_name()))
+fn method_mapping(method: &MethodDecl, from: &ClassInfo, index: &TypeIndex) -> Option<Annotation> {
+    method
+        .annotations
+        .iter()
+        .find_map(|annotation| resolve_mapping_annotation(annotation, from, index))
+}
+
+/// 把直接映射注解或自定义组合注解解析成一份 Spring 映射注解。
+fn resolve_mapping_annotation(
+    annotation: &Annotation,
+    from: &ClassInfo,
+    index: &TypeIndex,
+) -> Option<Annotation> {
+    resolve_mapping_annotation_inner(annotation, from, index, 0, &mut Vec::new())
+}
+
+fn resolve_mapping_annotation_inner(
+    annotation: &Annotation,
+    from: &ClassInfo,
+    index: &TypeIndex,
+    depth: usize,
+    seen: &mut Vec<String>,
+) -> Option<Annotation> {
+    if MAPPING_ANNOTATIONS.contains(&annotation.simple_name()) {
+        return Some(annotation.clone());
+    }
+    if depth >= 3 {
+        return None;
+    }
+
+    let decl = find_annotation_decl(annotation, from, index)?;
+    if seen.iter().any(|fqn| fqn == &decl.fqn) {
+        return None;
+    }
+    seen.push(decl.fqn.clone());
+    let meta = decl
+        .annotations
+        .iter()
+        .find_map(|candidate| resolve_mapping_annotation_inner(candidate, decl, index, depth + 1, seen));
+    seen.pop();
+
+    let mut resolved = meta?;
+    // 元注解里的路径常量属于“注解声明所在文件”，不能拿使用处 Controller 的作用域解析。
+    resolve_meta_paths(&mut resolved, decl, index)?;
+    let aliases = alias_map(decl);
+    apply_use_site(&mut resolved, annotation, &aliases);
+    Some(resolved)
+}
+
+fn find_annotation_decl<'a>(
+    annotation: &Annotation,
+    from: &ClassInfo,
+    index: &'a TypeIndex,
+) -> Option<&'a ClassInfo> {
+    match index.resolve(&TypeRef::named(annotation.name.as_str()), Some(from)) {
+        Hit::Exact(class) if class.kind == ClassKind::Annotation => Some(class),
+        _ => None,
+    }
+}
+
+/// 自定义注解元素 -> @RequestMapping 属性。只支持显式指向 RequestMapping 的 @AliasFor。
+fn alias_map(decl: &ClassInfo) -> BTreeMap<String, String> {
+    let mut aliases = BTreeMap::new();
+    for element in &decl.methods {
+        let Some(alias) = element.annotations.iter().find(|annotation| annotation.is("AliasFor")) else {
+            continue;
+        };
+        if !alias_targets_request_mapping(alias) {
+            continue;
+        }
+        let attribute = alias
+            .string("attribute")
+            .or_else(|| alias.string("value"))
+            .or_else(|| alias.positional().and_then(ArgValue::as_str).map(str::to_string))
+            .unwrap_or_else(|| element.name.clone());
+        aliases.insert(element.name.clone(), attribute);
+    }
+    aliases
+}
+
+fn alias_targets_request_mapping(alias: &Annotation) -> bool {
+    let Some(target) = alias.arg("annotation").and_then(ArgValue::as_str) else {
+        return false;
+    };
+    let target = target.trim().trim_end_matches(".class");
+    target.rsplit('.').next() == Some("RequestMapping")
+}
+
+fn apply_use_site(resolved: &mut Annotation, use_site: &Annotation, aliases: &BTreeMap<String, String>) {
+    for (key, value) in &use_site.args {
+        let local = key.as_deref().unwrap_or("value");
+        let target = aliases.get(local).map(String::as_str).unwrap_or(local);
+        set_arg(resolved, target, value.clone());
+    }
+}
+
+fn resolve_meta_paths(mapping: &mut Annotation, owner: &ClassInfo, index: &TypeIndex) -> Option<()> {
+    for (key, value) in &mut mapping.args {
+        if matches!(key.as_deref(), Some("value") | Some("path") | None) {
+            *value = resolve_meta_path_value(value, owner, index)?;
+        }
+    }
+    Some(())
+}
+
+fn resolve_meta_path_value(value: &ArgValue, owner: &ClassInfo, index: &TypeIndex) -> Option<ArgValue> {
+    match value {
+        ArgValue::Array(items) => {
+            let items = items
+                .iter()
+                .map(|item| resolve_meta_path_value(item, owner, index))
+                .collect::<Option<Vec<_>>>()?;
+            Some(ArgValue::Array(items))
+        }
+        ArgValue::Str(value) => Some(ArgValue::Str(value.clone())),
+        ArgValue::Raw(raw) | ArgValue::Enum(raw) => {
+            constant::resolve(raw, owner, index).ok().map(ArgValue::Str)
+        }
+        _ => None,
+    }
+}
+
+fn set_arg(annotation: &mut Annotation, key: &str, value: ArgValue) {
+    annotation.args.retain(|(name, _)| name.as_deref() != Some(key));
+    annotation.args.push((Some(key.to_string()), value));
 }
 
 fn same_signature(left: &MethodDecl, right: &MethodDecl) -> bool {
