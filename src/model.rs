@@ -199,6 +199,10 @@ pub struct ApiDoc {
     pub desc: String,
     pub path: String,
     pub method: HttpMethod,
+    /// 方法声明所在文件与 1-based 行范围（右键方法级操作用）。
+    pub source_file: String,
+    pub source_line: usize,
+    pub source_line_end: usize,
     /// 显式声明的 header（不含自动补充的 Content-Type）。
     pub headers: Vec<Param>,
     pub path_params: Vec<Param>,

@@ -107,6 +107,8 @@ impl Plugin for ApiExport {
         match id {
             "export-markdown" => export_markdown(ctx, Scope::Current),
             "export-markdown-all" => export_markdown(ctx, Scope::Project),
+            "export-current-markdown" => export_current_markdown(ctx),
+            "export-current-yapi" => export_current_yapi(ctx),
             "export-selected" => self.open_picker(ctx),
             "export-yapi" => push_yapi(ctx, Scope::Current),
             "export-yapi-all" => push_yapi(ctx, Scope::Project),
@@ -661,6 +663,130 @@ fn filter_groups(groups: &[Group], picked: &[usize]) -> Vec<Group> {
         }
     }
     out
+}
+
+/// 只保留光标所在方法产生的 ApiDoc；右键方法级命令共用。
+fn analyze_caret(ctx: &Invocation, config: Config, task: &Task) -> Result<Option<Analysis>, Error> {
+    let Some(mut analysis) = analyze(ctx, Scope::Current, config, task)? else {
+        return Ok(None);
+    };
+    let Some(editor) = ctx.editor() else {
+        return Ok(None);
+    };
+    let file = editor.path();
+    let line = editor
+        .selections()?
+        .first()
+        .map(|range| range.start.line as usize + 1)
+        .unwrap_or(0);
+    analysis.groups = filter_groups_to_caret(analysis.groups, &file, line);
+    Ok(Some(analysis))
+}
+
+fn filter_groups_to_caret(groups: Vec<Group>, file: &str, line: usize) -> Vec<Group> {
+    let mut out = Vec::new();
+    for (controller, desc, docs) in groups {
+        let kept: Vec<ApiDoc> = docs
+            .into_iter()
+            .filter(|doc| {
+                same_file(&doc.source_file, file)
+                    && doc.source_line > 0
+                    && doc.source_line <= line
+                    && line <= doc.source_line_end
+            })
+            .collect();
+        if !kept.is_empty() {
+            out.push((controller, desc, kept));
+        }
+    }
+    out
+}
+
+fn method_missing() -> Result<Option<String>, Error> {
+    let message = "请把光标放到接口方法上。".to_string();
+    host::notify(NotificationLevel::Warning, "API Export", &message);
+    Ok(Some(message))
+}
+
+fn export_current_markdown(ctx: &Invocation) -> Result<Option<String>, Error> {
+    let config = Config::load();
+    let task = host::begin_task("API Export: 导出当前接口", true);
+    let Some(analysis) = analyze_caret(ctx, config, &task)? else {
+        return method_missing();
+    };
+    if analysis.groups.is_empty() {
+        return method_missing();
+    }
+    let root = analysis.project.root()?;
+    let labels = labels::Labels::current();
+    let mut written = 0usize;
+    let mut endpoints = 0usize;
+    let mut last_target = String::new();
+    for (controller, desc, docs) in &analysis.groups {
+        let relative = write_method_group(&analysis, &root, labels, controller, desc, docs)?;
+        last_target = config::project_path(&root, &relative);
+        written += 1;
+        endpoints += docs.len();
+        log_line(&format!("✓ {relative}（{} 个接口）", docs.len()));
+    }
+    let body = format!("已导出 {endpoints} 个接口到 {written} 个文件。");
+    announce_file(NotificationLevel::Info, &body, &last_target);
+    if analysis.config.open_after_export {
+        let _ = host::open_editor(&last_target, None);
+    }
+    Ok(Some(body))
+}
+
+fn write_method_group(
+    analysis: &Analysis,
+    root: &str,
+    labels: &labels::Labels,
+    controller: &str,
+    desc: &str,
+    docs: &[ApiDoc],
+) -> Result<String, Error> {
+    let controller_stem = markdown::file_stem(desc, controller);
+    let method_label = docs
+        .first()
+        .map(|doc| {
+            if doc.name.trim().is_empty() {
+                format!("{}_{}", doc.method.as_str(), doc.path)
+            } else {
+                doc.name.trim().to_string()
+            }
+        })
+        .unwrap_or_else(|| "method".to_string());
+    let method_stem = markdown::file_stem(&method_label, controller);
+    let relative = format!(
+        "{}/{}-{}.md",
+        analysis.config.markdown_dir, controller_stem, method_stem
+    );
+    let target = config::project_path(root, &relative);
+    let content = markdown::render_file(controller, docs, labels);
+    analysis.project.write_file(&target, &content)?;
+    Ok(relative)
+}
+
+fn export_current_yapi(ctx: &Invocation) -> Result<Option<String>, Error> {
+    let config = Config::load();
+    if config.yapi_server.is_empty() {
+        return report_failure(
+            "未配置 YAPI 服务器地址：Settings › Plugins › API Export › 常规。填好后点 Apply 再试。",
+        );
+    }
+    let task = host::begin_task("API Export: 推送当前接口", true);
+    let Some(analysis) = analyze_caret(ctx, config, &task)? else {
+        return method_missing();
+    };
+    if analysis.groups.is_empty() {
+        return method_missing();
+    }
+    let Some(token) = ensure_token()? else {
+        return Ok(None);
+    };
+    let total = analysis.groups.len() as u32;
+    let outcome = push_groups(&analysis, &token, &analysis.groups, &task, total)?;
+    finish_push(total, outcome, &task)
 }
 
 fn push_yapi(ctx: &Invocation, scope: Scope) -> Result<Option<String>, Error> {
@@ -1378,6 +1504,33 @@ mod tests {
         assert_eq!(picked[0].2.len(), 1);
         assert_eq!(picked[0].2[0].path, "/a2");
         assert_eq!(picked[1].2[0].path, "/b1");
+    }
+
+    #[test]
+    fn filters_groups_to_the_method_at_the_caret() {
+        let groups = vec![(
+            "Ctl".to_string(),
+            String::new(),
+            vec![
+                ApiDoc {
+                    source_file: "D:/p/Ctl.java".to_string(),
+                    source_line: 5,
+                    source_line_end: 9,
+                    ..ApiDoc::default()
+                },
+                ApiDoc {
+                    source_file: "D:/p/Ctl.java".to_string(),
+                    source_line: 11,
+                    source_line_end: 15,
+                    ..ApiDoc::default()
+                },
+            ],
+        )];
+        let kept = filter_groups_to_caret(groups.clone(), "D:/p/Ctl.java", 7);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].2.len(), 1);
+        assert_eq!(kept[0].2[0].source_line, 5);
+        assert!(filter_groups_to_caret(groups, "D:/p/Ctl.java", 20).is_empty());
     }
 
     #[test]

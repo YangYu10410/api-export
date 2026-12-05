@@ -67,6 +67,32 @@ fn parses_nested_enum_and_validations() {
 }
 
 #[test]
+fn records_method_line_ranges() {
+    let source = r#"package com.acme;
+
+@RestController
+public class Ctl {
+    /**
+     * one
+     */
+    @GetMapping("/one")
+    public String one() { return ""; }
+
+    @GetMapping("/two")
+    public String two() {
+        return "";
+    }
+}
+"#;
+    let unit = parse_unit("/p/com/acme/Ctl.java", source);
+    let class = unit.classes.iter().find(|c| c.simple == "Ctl").unwrap();
+    let one = class.methods.iter().find(|m| m.name == "one").unwrap();
+    let two = class.methods.iter().find(|m| m.name == "two").unwrap();
+    assert!(one.line_start <= 5 && one.line_end >= 9, "{}..{}", one.line_start, one.line_end);
+    assert!(two.line_start <= 11 && two.line_end >= 14, "{}..{}", two.line_start, two.line_end);
+}
+
+#[test]
 fn parses_generic_result_fields() {
     let unit = unit("Result.java");
     let class = unit.classes.iter().find(|c| c.simple == "Result").unwrap();

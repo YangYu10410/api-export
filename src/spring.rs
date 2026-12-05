@@ -133,6 +133,9 @@ impl<'a> Spring<'a> {
                             desc: method_desc(method),
                             path: path.clone(),
                             method: *http_method,
+                            source_file: type_context.file.clone(),
+                            source_line: method.line_start,
+                            source_line_end: method.line_end,
                             ..ApiDoc::default()
                         };
                         self.fill_params(type_context, method, &mut doc);

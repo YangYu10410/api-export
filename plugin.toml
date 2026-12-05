@@ -30,13 +30,11 @@ optional = ["net:setting:yapiServer", "net.http:setting:yapiServer"]
 id = "export-selected"
 title = "API Export: 选择接口导出…"
 category = "API Export"
-when = "editorFocus"
 
 [[contributes.commands]]
 id = "export-markdown"
 title = "API Export: 导出当前 Controller 为 Markdown"
 category = "API Export"
-when = "editorFocus"
 
 [[contributes.commands]]
 id = "export-markdown-all"
@@ -47,11 +45,21 @@ category = "API Export"
 id = "export-yapi"
 title = "API Export: 推送当前 Controller 到 YAPI"
 category = "API Export"
-when = "editorFocus"
+
 
 [[contributes.commands]]
 id = "export-yapi-all"
 title = "API Export: 推送全部 Controller 到 YAPI"
+category = "API Export"
+
+[[contributes.commands]]
+id = "export-current-markdown"
+title = "API Export: 导出当前接口为 Markdown"
+category = "API Export"
+
+[[contributes.commands]]
+id = "export-current-yapi"
+title = "API Export: 推送当前接口到 YAPI"
 category = "API Export"
 
 [[contributes.commands]]
@@ -104,14 +112,17 @@ category = "API Export"
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-selected"
+submenu = "API Export"
 
 [[contributes.menus]]
 menu = "editor.context"
-command = "export-markdown"
+command = "export-current-markdown"
+submenu = "API Export"
 
 [[contributes.menus]]
 menu = "editor.context"
-command = "export-yapi"
+command = "export-current-yapi"
+submenu = "API Export"
 
 [[contributes.menus]]
 menu = "projectView.context"

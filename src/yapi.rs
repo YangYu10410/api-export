@@ -415,6 +415,7 @@ mod tests {
             form: Vec::new(),
             body: Some(Field::object("", vec![name])),
             response: Some(Field::object("", vec![Field::new("code", Kind::Int)])),
+            ..ApiDoc::default()
         }
     }
 

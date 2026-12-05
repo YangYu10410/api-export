@@ -49,6 +49,12 @@ impl<'a> Scanner<'a> {
         &self.src[start..end]
     }
 
+    /// 1-based line number at a byte position.
+    pub fn line_at(&self, pos: usize) -> usize {
+        let end = pos.min(self.src.len());
+        1 + self.src.as_bytes()[..end].iter().filter(|byte| **byte == b'\n').count()
+    }
+
     pub fn peek(&self) -> Option<char> {
         self.rest().chars().next()
     }

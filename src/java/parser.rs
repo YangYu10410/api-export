@@ -50,6 +50,9 @@ pub struct MethodDecl {
     pub annotations: Vec<Annotation>,
     pub doc: Javadoc,
     pub is_static: bool,
+    /// 1-based source line range, including Javadoc/annotations and the body.
+    pub line_start: usize,
+    pub line_end: usize,
 }
 
 /// 类声明。
@@ -401,6 +404,8 @@ fn parse_members(
                     annotations: pre.annotations,
                     doc: pre.doc,
                     is_static: pre.mods.is_static,
+                    line_start: sc.line_at(before),
+                    line_end: sc.line_at(sc.pos()),
                 });
                 continue;
             }
@@ -434,6 +439,8 @@ fn parse_members(
                 annotations: pre.annotations,
                 doc: pre.doc,
                 is_static: pre.mods.is_static,
+                line_start: sc.line_at(before),
+                line_end: sc.line_at(sc.pos()),
             });
             continue;
         }

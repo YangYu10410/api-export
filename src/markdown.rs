@@ -245,6 +245,7 @@ mod tests {
                 "",
                 vec![Field::new("code", Kind::Int), Field::object("data", vec![Field::new("id", Kind::Long)])],
             )),
+            ..ApiDoc::default()
         }
     }
 
