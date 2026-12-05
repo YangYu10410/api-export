@@ -22,11 +22,13 @@
 
 pub mod config;
 pub mod constant;
+pub mod http;
 pub mod java;
 pub mod labels;
 pub mod markdown;
 pub mod model;
 pub mod openapi;
+pub mod postman;
 pub mod resolve;
 pub mod schema;
 pub mod spring;
@@ -112,6 +114,8 @@ impl Plugin for ApiExport {
             "export-openapi-all" => export_openapi(ctx, Scope::Project, OpenApiFormat::Json),
             "export-openapi-yaml" => export_openapi(ctx, Scope::Current, OpenApiFormat::Yaml),
             "export-openapi-yaml-all" => export_openapi(ctx, Scope::Project, OpenApiFormat::Yaml),
+            "export-postman" => export_postman(ctx, Scope::Current),
+            "export-postman-all" => export_postman(ctx, Scope::Project),
             "set-yapi-token" => set_token(),
             "open-url" => open_link(arg),
             "open-file" => open_file(arg),
@@ -244,6 +248,33 @@ fn export_openapi(ctx: &Invocation, scope: Scope, format: OpenApiFormat) -> Resu
         Error::Failed(format!("无法写入 {target}（文件可能已打开且有未保存修改）：{error}"))
     })?;
     let body = format!("已导出 OpenAPI {extension} 到：{relative}");
+    announce_file(NotificationLevel::Info, &body, &target);
+    if analysis.config.open_after_export {
+        let _ = host::open_editor(&target, None);
+    }
+    Ok(Some(body))
+}
+
+fn export_postman(ctx: &Invocation, scope: Scope) -> Result<Option<String>, Error> {
+    let config = Config::load();
+    let task = host::begin_task("API Export: 导出 Postman", true);
+    let Some(analysis) = analyze(ctx, scope, config, &task)? else {
+        return Ok(Some("未找到可导出的接口。".to_string()));
+    };
+    let root = analysis.project.root()?;
+    let relative = if scope == Scope::Project || analysis.groups.len() != 1 {
+        format!("{}/collection.json", analysis.config.postman_dir)
+    } else {
+        let (controller, desc, _) = &analysis.groups[0];
+        let stem = markdown::file_stem(desc, controller);
+        format!("{}/{}.postman_collection.json", analysis.config.postman_dir, stem)
+    };
+    let target = config::project_path(&root, &relative);
+    let content = postman::to_json_pretty(&analysis.groups, &analysis.config);
+    analysis.project.write_file(&target, &content).map_err(|error| {
+        Error::Failed(format!("无法写入 {target}（文件可能已打开且有未保存修改）：{error}"))
+    })?;
+    let body = format!("已导出 Postman Collection 到：{relative}");
     announce_file(NotificationLevel::Info, &body, &target);
     if analysis.config.open_after_export {
         let _ = host::open_editor(&target, None);

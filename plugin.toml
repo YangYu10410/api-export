@@ -75,6 +75,16 @@ title = "API Export: 导出全部 Controller 为 OpenAPI YAML"
 category = "API Export"
 
 [[contributes.commands]]
+id = "export-postman"
+title = "API Export: 导出当前 Controller 为 Postman Collection"
+category = "API Export"
+
+[[contributes.commands]]
+id = "export-postman-all"
+title = "API Export: 导出全部 Controller 为 Postman Collection"
+category = "API Export"
+
+[[contributes.commands]]
 id = "set-yapi-token"
 title = "API Export: 设置 YAPI Token"
 category = "API Export"
@@ -138,6 +148,14 @@ command = "export-openapi-yaml"
 [[contributes.menus]]
 menu = "tools"
 command = "export-openapi-yaml-all"
+
+[[contributes.menus]]
+menu = "tools"
+command = "export-postman"
+
+[[contributes.menus]]
+menu = "tools"
+command = "export-postman-all"
 
 [[contributes.menus]]
 menu = "tools"

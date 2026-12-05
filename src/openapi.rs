@@ -45,7 +45,8 @@ pub fn document(groups: &[(String, String, Vec<ApiDoc>)], config: &Config) -> Va
     info.insert("version".to_string(), json!(config.api_version));
     root.insert("info".to_string(), Value::Object(info));
 
-    if let Some(server) = server_url(config) {
+    let server = crate::http::server_url(config);
+    if !server.is_empty() {
         root.insert("servers".to_string(), json!([{ "url": server }]));
     }
     if !tags.is_empty() {
@@ -241,15 +242,6 @@ fn request_body_with_content_type(schema: &Value, content_type: &str) -> Value {
         "required": true,
         "content": { content_type: { "schema": schema } }
     })
-}
-
-fn server_url(config: &Config) -> Option<String> {
-    let base = config.server_base_url.trim_end_matches('/');
-    if base.is_empty() {
-        return None;
-    }
-    let context = config.context_path.trim_end_matches('/');
-    Some(format!("{base}{context}"))
 }
 
 #[cfg(test)]
