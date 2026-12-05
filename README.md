@@ -15,9 +15,11 @@
 | `rustc` / `cargo` | 1.100.1（`edition = "2024"`，`wasm32-wasip2` 已安装） |
 | SDK 依赖 | `openidea-plugin` tag `v0.1.57`（`ceb02085`）可拉取、可编译 |
 | `cargo check --all-targets` | 通过，0 warning |
-| `cargo test` | 114 个测试通过，0 失败，0 忽略 |
-| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 471,660 字节（v0.5.1） |
+| `cargo test` | 127 个测试通过，0 失败，0 忽略 |
+| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 489,430 字节（v0.6.0） |
 | 装进 OpenIDEA 手点 6 个命令 | **尚未验证**，需要你在 IDE 里跑一遍 |
+
+0.6.0 起支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类级与方法级动词并集、`/**` 和 `{*path}` 的常见路径合并；解析失败会记 warning 并跳过该接口。
 
 首次编译的真实问题只有 4 处（生命周期标注、临时值借用、路径拼接、Javadoc 被跳过），与最初预判的
 "SDK 签名对不上"无关：`Project` / `host` / `Task` / `HttpRequest` / `Error` 的用法与 v0.1.57 完全一致。
@@ -156,6 +158,8 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 - 只支持 Java 源码，不支持 Kotlin。
 - 只支持 Spring MVC 注解，不支持 JAX-RS / Feign / Dubbo / gRPC / Actuator。
 - 接口链只覆盖类级注解：接口方法上的 `@GetMapping` 等不会导出；实现类需要自己重新标注或重写方法。
+- 路径常量只支持 `static final String` / 接口常量 / `+` 拼接；方法调用、三元表达式、非 String 常量会 warning 并跳过。
+- 路径合并支持类路径 `/api/**`、`/api/*` 的前缀；根 `/**` + 方法路径、类路径 `{*var}` + 非空方法路径、`/*.html` 扩展名模式暂不支持，会 warning 并跳过。
 - 不读取 `.easy.api.config` 与 Groovy 规则脚本；需要自定义时改插件设置或提 issue。
 - 类型解析按 Java 作用域规则：完整名 → 显式 import → 同包 → 通配 import → 简单名。
   显式 import 指向项目外的类（例如 Spring Data 的 `Page`）**不会再退回项目内的同名类**；
@@ -183,6 +187,7 @@ examples/
 src/
 ├── lib.rs            # 插件入口：命令路由、任务、通知
 ├── config.rs         # 设置/存储
+├── constant.rs       # static final String 常量解析
 ├── model.rs          # 统一模型 + Java AST
 ├── labels.rs         # 中英文文案
 ├── java/             # 扫描器、Javadoc、解析器、全局索引

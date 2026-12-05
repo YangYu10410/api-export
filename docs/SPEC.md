@@ -17,20 +17,25 @@
 ### 1.2 路径合成
 
 ```
-最终路径 = normalize(类级路径 ∪ 方法级路径)      // 笛卡尔积
+最终路径 = combine(类级路径, 方法级路径)      // 笛卡尔积
 ```
 
 - 类级：沿 `extends` / `implements` 链向上找第一个 `@RequestMapping`；取 `value` 属性，没有则取 `path`，都没有则取注解的单个位置参数（`@RequestMapping("/user")`）。
 - 方法级：`@GetMapping` / `@PostMapping` / `@PutMapping` / `@DeleteMapping` / `@PatchMapping` / `@RequestMapping`，取值规则同上。
+- 路径值可以是字符串字面量，也可以是 `static final String` 常量：同文件、跨文件、接口常量、`+` 拼接都支持。
+- 常量解析失败（缺失/循环/歧义）→ 记 warning，跳过该接口，不输出原文。
 - 任一侧是数组（`{"/a","/b"}`）→ 交叉展开成多个接口。
 - 空路径按 `""` 处理；类级空 + 方法级 `/a` → `/a`。
-- `normalize`：保证以 `/` 开头；连续 `/` 合并为一个；`[^a-zA-Z0-9\-/_:.{}?=!]` 替换为 `/`；结尾不补 `/`。
+- `combine`：类 `/api/**` + 方法 `/users` → `/api/users`；类 `/api/*` + 方法 `/users` → `/api/users`；根 catch-all `/**` + 方法路径、类路径里的 `{*var}` + 非空方法路径暂不支持，记 warning 并跳过。
+- 扩展名模式（如 `/*.html`）不在本版范围。
+- `normalize`：去首尾空白；保证以 `/` 开头；连续 `/` 合并为一个；去尾 `/`；不再替换 `*`、`[]`、`+`、`{}`、空格等字符。
 
 ### 1.3 HTTP 方法
 1. `@Get/Post/Put/Delete/PatchMapping` → 对应方法（按注解名）。
-2. `@RequestMapping(method = RequestMethod.X)` → 取第一个枚举值；兼容 `method = {RequestMethod.GET, ...}`。
-3. 方法级缺失 → 继承类级 `method`。
-4. 仍缺失 → `POST`（与 easy-yapi 一致）。
+2. `@RequestMapping(method = RequestMethod.X)` → 取全部枚举值；兼容 `method = {RequestMethod.GET, ...}`。
+3. 类级和方法级都写了动词 → 去重并集，类级动词在前；每个动词生成一条接口。
+4. 只有一侧写了动词 → 继承那一侧。
+5. 两侧都没写 → `POST`（与 easy-yapi 一致）。
 
 ### 1.4 参数分类（按顺序，先命中者生效）
 

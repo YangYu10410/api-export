@@ -327,6 +327,14 @@ impl ArgValue {
             other => other.as_str().map(|s| vec![s.to_string()]).unwrap_or_default(),
         }
     }
+
+    /// 展开成值列表，保留原始类型（用于区分字符串字面量与常量引用）。
+    pub fn items(&self) -> Vec<&ArgValue> {
+        match self {
+            ArgValue::Array(items) => items.iter().collect(),
+            other => vec![other],
+        }
+    }
 }
 
 /// 注解：`@RequestMapping(path = "/a")` → `name="RequestMapping"`, `args=[(Some("path"), Str("/a"))]`。
@@ -377,6 +385,19 @@ impl Annotation {
             return path;
         }
         self.positional().map(ArgValue::as_strings).unwrap_or_default()
+    }
+
+    /// 同 `value_or_path`，但保留字面量/常量引用的区别。
+    pub fn value_or_path_values(&self) -> Vec<&ArgValue> {
+        for key in ["value", "path"] {
+            if let Some(value) = self.arg(key) {
+                let items = value.items();
+                if !items.is_empty() {
+                    return items;
+                }
+            }
+        }
+        self.positional().map(ArgValue::items).unwrap_or_default()
     }
 }
 

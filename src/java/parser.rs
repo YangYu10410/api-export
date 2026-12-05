@@ -27,7 +27,10 @@ pub struct FieldDecl {
     pub annotations: Vec<Annotation>,
     pub doc: Javadoc,
     pub is_static: bool,
+    pub is_final: bool,
     pub is_transient: bool,
+    /// 字段初始化表达式原文（只用于解析字符串常量）。
+    pub init: Option<String>,
 }
 
 /// 方法形参。
@@ -145,6 +148,7 @@ pub fn parse_unit(file: &str, src: &str) -> Unit {
 #[derive(Default)]
 struct Mods {
     is_static: bool,
+    is_final: bool,
     is_transient: bool,
 }
 
@@ -184,9 +188,10 @@ fn collect_pre(sc: &mut Scanner) -> Pre {
         let save = sc.pos();
         let Some(word) = sc.ident() else { break };
         match word.as_str() {
-            "public" | "private" | "protected" | "abstract" | "final" | "strictfp" | "sealed" | "native"
+            "public" | "private" | "protected" | "abstract" | "strictfp" | "sealed" | "native"
             | "synchronized" | "volatile" | "default" => {}
             "static" => pre.mods.is_static = true,
+            "final" => pre.mods.is_final = true,
             "transient" => pre.mods.is_transient = true,
             _ => {
                 sc.set_pos(save);
@@ -457,21 +462,28 @@ fn parse_members(
                 }
             }
 
+            sc.skip();
+            let init = if sc.at("=") {
+                sc.set_pos(sc.pos() + 1);
+                let start = sc.pos();
+                sc.skip_expression(&[',', ';']);
+                Some(sc.slice(start, sc.pos()).trim().to_string())
+            } else {
+                None
+            };
+
             class.fields.push(FieldDecl {
                 name: field_name.clone(),
                 ty: field_ty,
                 annotations: if is_first { pre.annotations.clone() } else { Vec::new() },
                 doc: if is_first { pre.doc.clone() } else { Javadoc::default() },
                 is_static: pre.mods.is_static,
+                is_final: pre.mods.is_final,
                 is_transient: pre.mods.is_transient,
+                init,
             });
             is_first = false;
 
-            sc.skip();
-            if sc.at("=") {
-                sc.set_pos(sc.pos() + 1);
-                sc.skip_expression(&[',', ';']);
-            }
             sc.skip();
             if sc.eat(",") {
                 match sc.ident() {
@@ -560,7 +572,9 @@ fn parse_record_components(sc: &mut Scanner, fields: &mut Vec<FieldDecl>) {
             annotations,
             doc: Javadoc::default(),
             is_static: false,
+            is_final: false,
             is_transient: false,
+            init: None,
         });
         sc.skip();
         if sc.eat(",") {

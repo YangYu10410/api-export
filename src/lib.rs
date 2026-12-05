@@ -21,6 +21,7 @@
 //! - `register_plugin!` 只导出 `Plugin`（views / providers 未用到）。
 
 pub mod config;
+pub mod constant;
 pub mod java;
 pub mod labels;
 pub mod markdown;
@@ -44,7 +45,7 @@ use serde_json::{Value, json};
 
 use config::Config;
 use java::{ClassInfo, TypeIndex, Unit, parse_unit};
-use model::{ApiDoc, TypeRef};
+use model::{Annotation, ApiDoc, ArgValue, TypeRef};
 
 /// 一次最多扫描的 `.java` 文件数。
 const MAX_FILES: u32 = 20_000;
@@ -768,6 +769,7 @@ fn analyze(ctx: &Invocation, scope: Scope, config: Config, task: &Task) -> Resul
     let spring = spring::Spring::new(&index, &options);
 
     let mut groups: Vec<(String, String, Vec<ApiDoc>)> = Vec::new();
+    let mut parse_warnings = 0usize;
 
     match current_path {
         Some(path) => {
@@ -784,7 +786,11 @@ fn analyze(ctx: &Invocation, scope: Scope, config: Config, task: &Task) -> Resul
                 if !spring.is_controller(class) {
                     continue;
                 }
-                let docs = spring.collect(class);
+                let (docs, warnings) = spring.collect_with_warnings(class);
+                parse_warnings += warnings.len();
+                for warning in warnings {
+                    log_line(&format!("解析警告（{}）：{warning}", class.simple));
+                }
                 if docs.is_empty() {
                     continue;
                 }
@@ -801,7 +807,11 @@ fn analyze(ctx: &Invocation, scope: Scope, config: Config, task: &Task) -> Resul
                 if position % 16 == 0 {
                     task.report(position as u32, Some(total), Some(class.simple.as_str()));
                 }
-                let docs = spring.collect(class);
+                let (docs, warnings) = spring.collect_with_warnings(class);
+                parse_warnings += warnings.len();
+                for warning in warnings {
+                    log_line(&format!("解析警告（{}）：{warning}", class.simple));
+                }
                 if docs.is_empty() {
                     continue;
                 }
@@ -811,6 +821,13 @@ fn analyze(ctx: &Invocation, scope: Scope, config: Config, task: &Task) -> Resul
         }
     }
 
+    if parse_warnings > 0 {
+        host::notify(
+            NotificationLevel::Warning,
+            "API Export",
+            &format!("有 {parse_warnings} 条解析警告，详情见 Output。"),
+        );
+    }
     if groups.is_empty() {
         return Ok(None);
     }
@@ -931,27 +948,136 @@ fn read_closure(project: &Project, task: &Task, paths: &[String], entry: &str) -
     Ok(scan)
 }
 
-/// 一个编译单元里被引用到的类型简单名（含泛型实参、父类、接口、字段、方法签名）。
+/// 一个编译单元里被引用到的类型简单名（含泛型实参、父类、接口、字段、方法签名、注解常量）。
 fn type_names(unit: &Unit) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for class in &unit.classes {
+        for annotation in &class.annotations {
+            collect_annotation_names(annotation, &unit.imports, &mut out);
+        }
         for ty in class.extends.iter().chain(class.implements.iter()) {
             collect_type_names(ty, &mut out);
         }
         for field in &class.fields {
             collect_type_names(&field.ty, &mut out);
+            for annotation in &field.annotations {
+                collect_annotation_names(annotation, &unit.imports, &mut out);
+            }
         }
         for method in &class.methods {
+            for annotation in &method.annotations {
+                collect_annotation_names(annotation, &unit.imports, &mut out);
+            }
             if let Some(ret) = &method.ret {
                 collect_type_names(ret, &mut out);
             }
             for param in &method.params {
                 collect_type_names(&param.ty, &mut out);
+                for annotation in &param.annotations {
+                    collect_annotation_names(annotation, &unit.imports, &mut out);
+                }
             }
         }
     }
     out.sort();
     out.dedup();
+    out
+}
+
+/// 注解里可能引用跨文件常量（例如 @GetMapping(ApiPaths.USERS)）；闭包要按名字把 owner 文件读进来。
+fn collect_annotation_names(annotation: &Annotation, imports: &[String], out: &mut Vec<String>) {
+    collect_expr_names(&annotation.name, imports, out);
+    for (_, value) in &annotation.args {
+        collect_arg_value_names(value, imports, out);
+    }
+}
+
+fn collect_arg_value_names(value: &ArgValue, imports: &[String], out: &mut Vec<String>) {
+    match value {
+        ArgValue::Array(items) => {
+            for item in items {
+                collect_arg_value_names(item, imports, out);
+            }
+        }
+        ArgValue::Raw(raw) | ArgValue::Enum(raw) => collect_expr_names(raw, imports, out),
+        ArgValue::Str(_) | ArgValue::Bool(_) | ArgValue::Int(_) => {}
+    }
+}
+
+fn collect_expr_names(expr: &str, imports: &[String], out: &mut Vec<String>) {
+    let ids = identifiers(expr);
+    for id in &ids {
+        if id.chars().next().is_some_and(|ch| ch.is_uppercase()) {
+            out.push((*id).to_string());
+        }
+    }
+    // 静态 import 的裸常量名：USERS -> import com.acme.ApiPaths.USERS -> 读 ApiPaths.java
+    if ids.len() == 1 {
+        let name = ids[0];
+        if let Some(owner) = imports.iter().find_map(|import| import.strip_suffix(&format!(".{name}"))) {
+            if let Some(simple) = owner.rsplit('.').next() {
+                if !simple.is_empty() {
+                    out.push(simple.to_string());
+                }
+            }
+        } else if let Some(owner) = imports.iter().find_map(|import| import.strip_suffix(".*")) {
+            // static wildcard import: com.acme.ApiPaths.*；只收大写类名，避免把包名当文件。
+            if let Some(simple) = owner.rsplit('.').next() {
+                if simple.chars().next().is_some_and(|ch| ch.is_uppercase()) {
+                    out.push(simple.to_string());
+                }
+            }
+        }
+    }
+}
+
+fn identifiers(expr: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut in_string = false;
+    let mut in_char = false;
+    let mut escaped = false;
+
+    for (offset, ch) in expr.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        if in_char {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '\'' {
+                in_char = false;
+            }
+            continue;
+        }
+        let is_ident = ch.is_alphanumeric() || ch == '_' || ch == '$';
+        if is_ident {
+            if start.is_none() {
+                start = Some(offset);
+            }
+        } else {
+            if let Some(begin) = start.take() {
+                out.push(&expr[begin..offset]);
+            }
+            match ch {
+                '"' => in_string = true,
+                '\'' => in_char = true,
+                _ => {}
+            }
+        }
+    }
+    if let Some(begin) = start {
+        out.push(&expr[begin..]);
+    }
     out
 }
 
@@ -1204,6 +1330,28 @@ mod tests {
         collect_type_names(&ty, &mut out);
         assert!(out.contains(&"Inner".to_string()));
         assert!(out.contains(&"Outer".to_string()));
+    }
+
+    #[test]
+    fn closure_type_names_include_annotation_constant_owner() {
+        let unit = parse_unit(
+            "/p/com/acme/Ctl.java",
+            r#"
+package com.acme;
+
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping(ApiPaths.USERS)
+public class Ctl {
+    @GetMapping(BASE)
+    public String get() { return ""; }
+}
+"#,
+        );
+        let names = type_names(&unit);
+        assert!(names.contains(&"ApiPaths".to_string()), "{names:?}");
+        assert!(names.contains(&"BASE".to_string()), "{names:?}");
     }
 
     #[test]

@@ -2,9 +2,10 @@
 //!
 //! 规则见 `docs/SPEC.md` §1；这里的实现刻意保持"只看声明"，不做类型推断。
 
+use crate::constant;
 use crate::java::parser::{ClassInfo, MethodDecl, ParamDecl};
 use crate::java::TypeIndex;
-use crate::model::{Annotation, ApiDoc, Field, HttpMethod, Param, TypeRef};
+use crate::model::{Annotation, ApiDoc, ArgValue, Field, HttpMethod, Param, TypeRef};
 use crate::resolve::{is_file_type, is_simple_type, Resolver, DEFAULT_REQUIRED_ANNOTATIONS};
 use crate::type_shape::TypeShapes;
 
@@ -67,14 +68,27 @@ impl<'a> Spring<'a> {
         self.index.classes().iter().filter(|class| self.is_controller(class)).collect()
     }
 
-    /// 把一个 Controller 拆成若干接口（类级路径 × 方法级路径的笛卡尔积）。
+    /// 把一个 Controller 拆成若干接口（类级路径 × 方法级路径 × 动词）。
     pub fn collect(&self, class: &ClassInfo) -> Vec<ApiDoc> {
+        self.collect_with_warnings(class).0
+    }
+
+    /// 同 collect，但把常量/路径解析问题带出来，供调用方记日志。
+    pub fn collect_with_warnings(&self, class: &ClassInfo) -> (Vec<ApiDoc>, Vec<String>) {
         let controller_desc = controller_desc(class);
+        let mut warnings = Vec::new();
         let class_mapping = class_mapping(self.index, class);
 
-        let mut class_paths = class_mapping.map(Annotation::value_or_path).unwrap_or_default();
-        if class_paths.is_empty() {
-            class_paths.push(String::new());
+        let mut class_paths = vec![String::new()];
+        if let Some((mapping, owner)) = class_mapping {
+            match self.resolve_paths(mapping, owner) {
+                Ok(paths) if !paths.is_empty() => class_paths = paths,
+                Ok(_) => {}
+                Err(error) => {
+                    warnings.push(format!("{}: {error}", class.simple));
+                    return (Vec::new(), warnings);
+                }
+            }
         }
 
         let mut docs = Vec::new();
@@ -84,30 +98,76 @@ impl<'a> Spring<'a> {
             }
             let Some(mapping) = method_mapping(method) else { continue };
 
-            let mut method_paths = mapping.value_or_path();
-            if method_paths.is_empty() {
-                method_paths.push(String::new());
-            }
-            let http_method = http_method(mapping, class_mapping);
+            let method_paths = match self.resolve_paths(mapping, class) {
+                Ok(paths) if !paths.is_empty() => paths,
+                Ok(_) => vec![String::new()],
+                Err(error) => {
+                    warnings.push(format!("{}.{}: {error}", class.simple, method.name));
+                    continue;
+                }
+            };
+            let methods = http_methods(mapping, class_mapping.map(|(mapping, _)| mapping));
 
             for class_path in &class_paths {
                 for method_path in &method_paths {
-                    let mut doc = ApiDoc {
-                        controller: class.simple.clone(),
-                        controller_desc: controller_desc.clone(),
-                        name: method_name(method),
-                        desc: method_desc(method),
-                        path: join_path(class_path, method_path),
-                        method: http_method,
-                        ..ApiDoc::default()
+                    let path = match combine_paths(class_path, method_path) {
+                        Ok(path) => path,
+                        Err(error) => {
+                            warnings.push(format!("{}.{}: {error}", class.simple, method.name));
+                            continue;
+                        }
                     };
-                    self.fill_params(class, method, &mut doc);
-                    doc.response = self.response_of(class, method);
-                    docs.push(doc);
+                    for http_method in &methods {
+                        let mut doc = ApiDoc {
+                            controller: class.simple.clone(),
+                            controller_desc: controller_desc.clone(),
+                            name: method_name(method),
+                            desc: method_desc(method),
+                            path: path.clone(),
+                            method: *http_method,
+                            ..ApiDoc::default()
+                        };
+                        self.fill_params(class, method, &mut doc);
+                        doc.response = self.response_of(class, method);
+                        docs.push(doc);
+                    }
                 }
             }
         }
-        docs
+        (docs, warnings)
+    }
+
+    fn resolve_paths(&self, annotation: &Annotation, owner: &ClassInfo) -> Result<Vec<String>, String> {
+        let mut paths = Vec::new();
+        for value in annotation.value_or_path_values() {
+            self.resolve_path_value(value, owner, &mut paths)?;
+        }
+        Ok(paths)
+    }
+
+    fn resolve_path_value(
+        &self,
+        value: &ArgValue,
+        owner: &ClassInfo,
+        out: &mut Vec<String>,
+    ) -> Result<(), String> {
+        match value {
+            ArgValue::Array(items) => {
+                for item in items {
+                    self.resolve_path_value(item, owner, out)?;
+                }
+                Ok(())
+            }
+            ArgValue::Str(value) => {
+                out.push(value.clone());
+                Ok(())
+            }
+            ArgValue::Raw(raw) | ArgValue::Enum(raw) => {
+                out.push(constant::resolve(raw, owner, self.index)?);
+                Ok(())
+            }
+            other => Err(format!("不支持的路径表达式：{other:?}")),
+        }
     }
 
     fn fill_params(&self, class: &ClassInfo, method: &MethodDecl, doc: &mut ApiDoc) {
@@ -269,32 +329,55 @@ impl<'a> Spring<'a> {
     }
 }
 
-fn class_mapping<'a>(index: &'a TypeIndex, class: &'a ClassInfo) -> Option<&'a Annotation> {
-    index.class_chain(class).into_iter().find_map(|node| node.annotation("RequestMapping"))
+fn class_mapping<'a>(index: &'a TypeIndex, class: &'a ClassInfo) -> Option<(&'a Annotation, &'a ClassInfo)> {
+    index
+        .class_chain(class)
+        .into_iter()
+        .find_map(|node| node.annotation("RequestMapping").map(|mapping| (mapping, node)))
 }
 
 fn method_mapping(method: &MethodDecl) -> Option<&Annotation> {
     method.annotations.iter().find(|a| MAPPING_ANNOTATIONS.contains(&a.simple_name()))
 }
 
-fn http_method(mapping: &Annotation, class_mapping: Option<&Annotation>) -> HttpMethod {
-    match mapping.simple_name() {
-        "GetMapping" => return HttpMethod::Get,
-        "PostMapping" => return HttpMethod::Post,
-        "PutMapping" => return HttpMethod::Put,
-        "DeleteMapping" => return HttpMethod::Delete,
-        "PatchMapping" => return HttpMethod::Patch,
-        _ => {}
-    }
-    if let Some(method) = mapping.strings("method").first().and_then(|raw| HttpMethod::parse(raw)) {
-        return method;
-    }
+fn http_methods(mapping: &Annotation, class_mapping: Option<&Annotation>) -> Vec<HttpMethod> {
+    let mut methods = Vec::new();
     if let Some(class_mapping) = class_mapping {
-        if let Some(method) = class_mapping.strings("method").first().and_then(|raw| HttpMethod::parse(raw)) {
-            return method;
+        push_methods(&mut methods, class_mapping);
+    }
+    if let Some(method) = fixed_verb(mapping.simple_name()) {
+        push_method(&mut methods, method);
+    }
+    push_methods(&mut methods, mapping);
+    if methods.is_empty() {
+        methods.push(HttpMethod::Post);
+    }
+    methods
+}
+
+fn fixed_verb(name: &str) -> Option<HttpMethod> {
+    match name {
+        "GetMapping" => Some(HttpMethod::Get),
+        "PostMapping" => Some(HttpMethod::Post),
+        "PutMapping" => Some(HttpMethod::Put),
+        "DeleteMapping" => Some(HttpMethod::Delete),
+        "PatchMapping" => Some(HttpMethod::Patch),
+        _ => None,
+    }
+}
+
+fn push_methods(out: &mut Vec<HttpMethod>, annotation: &Annotation) {
+    for raw in annotation.strings("method") {
+        if let Some(method) = HttpMethod::parse(&raw) {
+            push_method(out, method);
         }
     }
-    HttpMethod::Post
+}
+
+fn push_method(out: &mut Vec<HttpMethod>, method: HttpMethod) {
+    if !out.contains(&method) {
+        out.push(method);
+    }
 }
 
 fn controller_desc(class: &ClassInfo) -> String {
@@ -406,24 +489,91 @@ fn default_value(ann: &Annotation) -> String {
 
 /// 拼接并规范化路径。规则见 `docs/SPEC.md` §1.2。
 pub fn join_path(class_path: &str, method_path: &str) -> String {
-    normalize_path(&format!("{}/{}", class_path.trim(), method_path.trim()))
+    combine_paths(class_path, method_path)
+        .unwrap_or_else(|_| normalize_path(&format!("{}/{}", class_path.trim(), method_path.trim())))
 }
 
-pub fn normalize_path(raw: &str) -> String {
-    let mut filtered = String::new();
-    for ch in raw.chars() {
-        if ch.is_ascii_alphanumeric()
-            || matches!(ch, '/' | '-' | '_' | ':' | '.' | '{' | '}' | '?' | '=' | '!')
-        {
-            filtered.push(ch);
-        } else {
-            filtered.push('/');
+/// 按 Spring PathPattern 的常见规则合并类路径与方法路径。
+///
+/// 先只保证不破坏字符，再处理 catch-all 前缀。扩展名模式（如 `/*.html`）不在本版范围。
+pub fn combine_paths(class_path: &str, method_path: &str) -> Result<String, String> {
+    let class_path = normalize_path(class_path);
+    let method_path = normalize_path(method_path);
+    validate_pattern(&class_path)?;
+    validate_pattern(&method_path)?;
+
+    if class_path == "/" && method_path == "/" {
+        return Ok("/".to_string());
+    }
+    if class_path == "/" {
+        return Ok(method_path);
+    }
+    if method_path == "/" {
+        return Ok(class_path);
+    }
+    if class_path.ends_with("/**") {
+        let prefix = class_path.trim_end_matches("/**");
+        if prefix.is_empty() {
+            return Err(format!("无法合并 catch-all 路径：{class_path} 和 {method_path}"));
         }
+        return Ok(normalize_path(&format!("{prefix}/{method_path}")));
+    }
+    if class_path.ends_with("/*") {
+        let prefix = class_path.trim_end_matches("/*");
+        if prefix.is_empty() {
+            return Err(format!("无法合并路径：{class_path} 和 {method_path}"));
+        }
+        return Ok(normalize_path(&format!("{prefix}/{method_path}")));
+    }
+    if class_path.contains("{*") {
+        return Err(format!("暂不支持合并 catch-all 路径变量：{class_path} 和 {method_path}"));
+    }
+    Ok(normalize_path(&format!("{class_path}/{method_path}")))
+}
+
+fn has_extension_pattern(path: &str) -> bool {
+    let mut depth = 0i32;
+    for (offset, ch) in path.char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            '*' if depth == 0 && path[offset..].starts_with("*.") => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn validate_pattern(path: &str) -> Result<(), String> {
+    if has_extension_pattern(path) {
+        return Err(format!("暂不支持扩展名路径：{path}"));
+    }
+    if let Some(index) = path.find("**") {
+        if index + 2 != path.len() {
+            return Err(format!("非法的 catch-all 路径：{path}"));
+        }
+    }
+    if let Some(start) = path.find("{*") {
+        let Some(end) = path[start..].find('}') else {
+            return Err(format!("非法的 catch-all 路径：{path}"));
+        };
+        if start + end + 1 != path.len() {
+            return Err(format!("非法的 catch-all 路径：{path}"));
+        }
+    }
+    Ok(())
+}
+
+/// 只做斜杠规范化，保留 `*`、`{}`、正则和空格等字符。
+pub fn normalize_path(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return "/".to_string();
     }
 
     let mut collapsed = String::new();
     let mut last_slash = false;
-    for ch in filtered.chars() {
+    for ch in raw.chars() {
         if ch == '/' {
             if !last_slash {
                 collapsed.push('/');
@@ -435,17 +585,13 @@ pub fn normalize_path(raw: &str) -> String {
         }
     }
 
-    if collapsed.is_empty() {
+    let trimmed = collapsed.trim_end_matches('/');
+    if trimmed.is_empty() {
         "/".to_string()
+    } else if trimmed.starts_with('/') {
+        trimmed.to_string()
     } else {
-        let trimmed = collapsed.trim_end_matches('/');
-        if trimmed.is_empty() {
-            "/".to_string()
-        } else if trimmed.starts_with('/') {
-            trimmed.to_string()
-        } else {
-            format!("/{trimmed}")
-        }
+        format!("/{trimmed}")
     }
 }
 
@@ -599,9 +745,14 @@ class UserQuery {
         assert_eq!(join_path("", "users"), "/users");
         assert_eq!(join_path("api", "users"), "/api/users");
         assert_eq!(normalize_path("/a//b"), "/a/b");
-        assert_eq!(normalize_path("/a b"), "/a/b");
+        assert_eq!(normalize_path("/a b"), "/a b", "不再把空格替换成斜杠");
         assert_eq!(normalize_path(""), "/");
         assert_eq!(normalize_path("/x/{id}"), "/x/{id}");
+        assert_eq!(normalize_path("/x/{id:[0-9]+}"), "/x/{id:[0-9]+}");
+        assert_eq!(combine_paths("/api/**", "/users").unwrap(), "/api/users");
+        assert_eq!(combine_paths("/api/*", "/users").unwrap(), "/api/users");
+        assert_eq!(combine_paths("/api", "/files/{*path}").unwrap(), "/api/files/{*path}");
+        assert!(combine_paths("/**", "/users").is_err(), "根 catch-all 无法再拼方法路径");
     }
 
     #[test]
