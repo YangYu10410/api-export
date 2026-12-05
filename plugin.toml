@@ -21,7 +21,8 @@ wasm = "dist/plugin.wasm"
 # project.read  : 读项目里的 .java
 # project.write : 把 Markdown 写进项目（高风险，IDE 会给"等同于运行代码"的提示）
 # storage       : 存 YAPI Token
-required = ["project.read", "project.write", "storage", "clipboard"]
+# editor.read   : 读光标位置，右键命令靠它判断作用在哪个方法上
+required = ["project.read", "project.write", "storage", "clipboard", "editor.read"]
 # 两条网络权限都声明为可选：用户只导出 Markdown 时不必授予；
 # 填 https 的服务器用第一条，填 http 的用第二条，Apply 设置时逐条授权。
 optional = ["net:setting:yapiServer", "net.http:setting:yapiServer"]

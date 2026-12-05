@@ -435,7 +435,7 @@ YAPI 页的「设置 YAPI Token」按钮和选择面板底部的输入框都写�
   - 生成当前接口 .http 文件
 - 方法级命令用光标行匹配 `ApiDoc.source_file / source_line / source_line_end`；光标不在方法上时提示，不静默导出。
 - 右键菜单和命令不再使用命令级 `when = "editorFocus"`，避免菜单打开后焦点离开编辑器导致整条命令置灰。
-- 复制功能需要 `clipboard` capability；完整 URL/cURL/.http 需要 `serverBaseUrl`。
+- 方法级命令需要 `editor.read` capability（读光标位置）；复制功能需要 `clipboard`；完整 URL/cURL/.http 需要 `serverBaseUrl`。
 
 ## 6. 明确不支持
 

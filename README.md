@@ -155,6 +155,7 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 | `project.write` | **高** | 写 Markdown 文件到项目里 |
 | `storage` | 低 | 保存 YAPI Token |
 | `clipboard` | 低 | 复制接口路径 / URL / cURL |
+| `editor.read` | 低 | 读取光标位置，确定右键命令作用于哪个接口方法 |
 | `net:setting:yapiServer` | 中 | 访问 HTTPS 的 YAPI |
 | `net.http:setting:yapiServer` | 中 | 访问明文 HTTP 的 YAPI |
 
