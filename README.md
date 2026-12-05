@@ -1,6 +1,6 @@
 # API Export for OpenIDEA
 
-把 Spring MVC 的 Controller 导出成 Markdown、推送到 [YAPI](https://github.com/YMFE/yapi) 的 [OpenIDEA](https://github.com/l0ng-ai/openidea) 插件。
+把 Spring MVC 的 Controller 导出成 Markdown、OpenAPI、Postman，推送到 [YAPI](https://github.com/YMFE/yapi) 的 [OpenIDEA](https://github.com/l0ng-ai/openidea) 插件。
 
 它参照 IntelliJ 插件 [easy-yapi](https://github.com/tangcent/easy-yapi) 的日常用法重写，但**不移植**它的规则引擎（`.easy.api.config` / Groovy 脚本）：采用「约定优先 + 少量设置项」，标准 Spring 注解开箱即用。
 
@@ -15,11 +15,11 @@
 | `rustc` / `cargo` | 1.100.1（`edition = "2024"`，`wasm32-wasip2` 已安装） |
 | SDK 依赖 | `openidea-plugin` tag `v0.1.57`（`ceb02085`）可拉取、可编译 |
 | `cargo check --all-targets` | 通过，0 warning |
-| `cargo test` | 143 个测试通过，0 失败，0 忽略 |
-| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 496,260 字节（v0.7.1） |
+| `cargo test` | 154 个测试通过，0 失败，0 忽略 |
+| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 657,122 字节（v0.8.0） |
 | 装进 OpenIDEA 手点 6 个命令 | **尚未验证**，需要你在 IDE 里跑一遍 |
 
-0.6.0 起支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类级与方法级动词并集、`/**` 和 `{*path}` 的常见路径合并；解析失败会记 warning 并跳过该接口。0.7.0 起支持接口/父类方法映射继承：无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。0.7.1 起支持自定义组合注解（同文件/跨文件）、使用处参数覆盖，以及指向 `@RequestMapping` 的 `@AliasFor`。
+0.6.0 起支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类级与方法级动词并集、`/**` 和 `{*path}` 的常见路径合并；解析失败会记 warning 并跳过该接口。0.7.0 起支持接口/父类方法映射继承：无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。0.7.1 起支持自定义组合注解（同文件/跨文件）、使用处参数覆盖，以及指向 `@RequestMapping` 的 `@AliasFor`。0.8.0 起支持 OpenAPI 3 JSON/YAML、Postman Collection、右键方法级 Markdown/YAPI、复制路径/URL/cURL 和生成 `.http`。
 
 首次编译的真实问题只有 4 处（生命周期标注、临时值借用、路径拼接、Javadoc 被跳过），与最初预判的
 "SDK 签名对不上"无关：`Project` / `host` / `Task` / `HttpRequest` / `Error` 的用法与 v0.1.57 完全一致。
@@ -81,16 +81,23 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 
 | 命令（Search Everywhere 搜 `API Export`） | 入口 | 说明 |
 |---|---|---|
-| **选择接口导出…** | 编辑器右键 / Tools / `Ctrl+Alt+E` | 把当前文件的接口载入右侧「API Export」面板：可筛选、多选，再点 Markdown / YAPI / 两者 |
-| 导出当前 Controller 为 Markdown | 编辑器右键 / `Ctrl+Alt+M` | 默认写到 `docs/<类注释或类名>.md`，会弹输入框让你改路径 |
-| 导出全部 Controller 为 Markdown | 项目视图右键 / Tools 菜单 | 每个 Controller 一个文件，写到 `markdownDir` |
-| 推送当前 Controller 到 YAPI | 编辑器右键 / `Ctrl+Alt+Y` | 分类按 Controller 类名自动创建 |
-| 推送全部 Controller 到 YAPI | 项目视图右键 | 同上，全项目 |
+| 选择接口导出… | 编辑器右键 `API Export` / Tools / `Ctrl+Alt+E` | 把当前文件的接口载入右侧「API Export」面板：可筛选、多选，再点 Markdown / YAPI / 两者 |
+| 导出当前 Controller 为 Markdown | `Ctrl+Alt+M` / Tools | 默认写到 `docs/<类注释或类名>.md`，会弹输入框让你改路径 |
+| 导出当前接口为 Markdown | 编辑器右键 `API Export` | 光标所在方法的接口，写到 `markdownDir/<Controller>-<接口>.md` |
+| 推送当前接口到 YAPI | 编辑器右键 `API Export` | 只推送光标所在方法 |
+| 推送当前 Controller 到 YAPI | `Ctrl+Alt+Y` / Tools | 分类按 Controller 类名自动创建 |
+| 导出全部 Controller 为 Markdown / YAPI | 项目视图右键 / Tools | 每个 Controller 一个文件 |
+| 导出 OpenAPI JSON / YAML | Tools 菜单 | 当前 Controller 或全部；写到 `openapiDir` |
+| 导出 Postman Collection | Tools 菜单 | 当前 Controller 或全部；写到 `postmanDir` |
+| 复制接口路径 / 完整 URL / cURL | 编辑器右键 `API Export` | 光标所在方法的路径、完整 URL 或 cURL |
+| 生成当前接口 .http 文件 | 编辑器右键 `API Export` | 写到 `httpDir`，OpenIDEA HTTP Client 可直接发送 |
 | 设置 YAPI Token | Settings 设置页按钮 / Tools 菜单 | 存进插件私有 storage，不写进 IDE 设置文件 |
 
 ### 首次配置
 
-设置页按功能拆成 **常规 / 类型结构 / YAPI / Markdown** 四页。
+设置页按功能拆成 **常规 / 导出 / 类型结构 / YAPI / Markdown** 五页。
+
+`导出` 页填 `serverBaseUrl`（如 `http://localhost:8080`）、`contextPath`（如 `/api`）、OpenAPI 标题/版本和三个输出目录。完整 URL、cURL、`.http` 和 OpenAPI servers 都用它；只复制接口路径不需要。
 
 1. `Settings › Plugins › API Export › YAPI` 填 **YAPI 服务器地址**（如 `http://yapi.example.com`），点 Apply。
    ⚠️ 地址填成 `http://` 时，IDE 会单独申请「允许明文 HTTP」权限；填 `https://` 则用另一条权限。这是 IDE 的安全模型，两条都已在 `plugin.toml` 里声明为可选能力。
@@ -147,10 +154,11 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 | `project.read` | 低 | 读取项目里的 `.java` |
 | `project.write` | **高** | 写 Markdown 文件到项目里 |
 | `storage` | 低 | 保存 YAPI Token |
+| `clipboard` | 低 | 复制接口路径 / URL / cURL |
 | `net:setting:yapiServer` | 中 | 访问 HTTPS 的 YAPI |
 | `net.http:setting:yapiServer` | 中 | 访问明文 HTTP 的 YAPI |
 
-`project.write` 会被渲染成"等同于在你的机器上运行代码"级别的高风险提示——这是 IDE 的既定规则，因为插件确实会写文件。所有写入都限制在项目根目录内（绝对路径也必须在项目内）、只写 `.md`。
+`project.write` 会被渲染成"等同于在你的机器上运行代码"级别的高风险提示——这是 IDE 的既定规则，因为插件确实会写文件。所有写入都限制在项目根目录内（绝对路径也必须在项目内），只写 Markdown / OpenAPI / Postman / `.http`。
 
 ## 已知限制
 
@@ -165,6 +173,9 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 - 只解析项目源码里的注解声明；第三方 JAR 里的组合注解不解析。
 - 路径常量只支持 `static final String` / 接口常量 / `+` 拼接；方法调用、三元表达式、非 String 常量会 warning 并跳过。
 - 路径合并支持类路径 `/api/**`、`/api/*` 的前缀；根 `/**` + 方法路径、类路径 `{*var}` + 非空方法路径、`/*.html` 扩展名模式暂不支持，会 warning 并跳过。
+- OpenAPI 的 schema 按接口内联到 `components.schemas`，不做跨接口去重；`consumes` / `produces` / `params` / `headers` 条件语义没有完整建模。
+- Postman 不做认证推断；请求里的 token 用 `{{token}}` 占位。
+- `.http` 的 multipart 只生成文本字段和文件字段提示，文件需要在 IDE 里补。
 - 不读取 `.easy.api.config` 与 Groovy 规则脚本；需要自定义时改插件设置或提 issue。
 - 类型解析按 Java 作用域规则：完整名 → 显式 import → 同包 → 通配 import → 简单名。
   显式 import 指向项目外的类（例如 Spring Data 的 `Page`）**不会再退回项目内的同名类**；
@@ -193,6 +204,9 @@ src/
 ├── lib.rs            # 插件入口：命令路由、任务、通知
 ├── config.rs         # 设置/存储
 ├── constant.rs       # static final String 常量解析
+├── http.rs           # URL / cURL / .http
+├── openapi.rs        # OpenAPI 3 JSON/YAML
+├── postman.rs        # Postman Collection v2.1
 ├── model.rs          # 统一模型 + Java AST
 ├── labels.rs         # 中英文文案
 ├── java/             # 扫描器、Javadoc、解析器、全局索引

@@ -7,8 +7,9 @@
 ## 0. 当前状态（2026-12）
 
 - **已验证：编译、测试、wasm 打包全部通过。** 环境 rustc/cargo 1.100.1；SDK `openidea-plugin` tag `v0.1.57`（`ceb02085`）。
-- `cargo check --all-targets` 0 warning；`cargo test` **143 passed / 0 failed / 0 ignored**；
-  `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（496,260 字节，组件头 `0d 00 01 00`）。
+- `cargo check --all-targets` 0 warning；`cargo test` **154 passed / 0 failed / 0 ignored**；
+  `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（657,122 字节，组件头 `0d 00 01 00`）。
+- 0.8.0：OpenAPI 3 JSON/YAML、Postman Collection v2.1、右键方法级 Markdown/YAPI、复制路径/URL/cURL、生成 `.http`。
 - 0.7.1：支持自定义组合注解（同文件/跨文件）、使用处参数覆盖、指向 `@RequestMapping` 的 `@AliasFor`。
 - 0.7.0：支持接口/父类方法映射继承；无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。
 - 0.6.0：支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类/方法动词去重并集、Spring PathPattern 常见路径合并；解析失败记 warning 并跳过。

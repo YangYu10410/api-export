@@ -1,13 +1,13 @@
 # OpenIDEA 插件清单。字段含义见 openidea/plugins/README.md §2。
 id = "local.api-export"
 name = "API Export"
-version = "0.7.1"
-description = "把 Spring MVC Controller 导出成 Markdown、推送到 YAPI；可按接口多选。"
+version = "0.8.0"
+description = "把 Spring MVC Controller 导出成 Markdown、OpenAPI、Postman，推送到 YAPI；可按接口多选。"
 # 上架社区市场时还要把 id 前缀换成你的 publisher。
 authors = ["YangYu <yangyu10410@163.com>"]
 # 仓库地址：https://github.com/YangYu10410/api-export
 license = "Apache-2.0"
-change-notes = "0.7.1 — 支持自定义组合注解（同文件/跨文件）、使用处参数覆盖，以及指向 @RequestMapping 的 @AliasFor。"
+change-notes = "0.8.0 — 新增 OpenAPI 3 JSON/YAML、Postman Collection、右键方法级 Markdown/YAPI、复制路径/URL/cURL 和生成 .http。"
 categories = ["tools"]
 icon = "icon.svg"
 # 组件按 SDK v0.1.57 构建，链接的是 openidea:plugin@1.20.0，
