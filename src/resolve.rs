@@ -4,20 +4,66 @@
 //! 1. 内建类型映射（`int` → `Kind::Int`，`Date` → `Kind::String`…）
 //! 2. 容器/包装拆解（`List<T>`、`Optional<T>`、`ResponseEntity<T>`、`Flux<T>`）
 //! 3. 项目内类展开（字段、继承、枚举值、描述、必填）
-//! 4. 泛型替换 + 深度上限 + 循环引用截断
+//! 4. 泛型替换（保留实参书写作用域）+ 深度上限 + 循环引用截断
 
 use std::collections::{HashMap, HashSet};
 
-use crate::java::index::Hit;
+use crate::java::index::{ClassId, Hit};
 use crate::java::parser::{ClassInfo, ClassKind, FieldDecl};
 use crate::java::TypeIndex;
 use crate::model::{Field, Kind, TypeArg, TypeRef};
 use crate::type_shape::{self, TypeShapes};
 
-/// 类型参数到具体类型的映射：`Page<User>` 展开 `T` 字段时用。
-pub type Subst = HashMap<String, TypeRef>;
+/// 类型参数到具体类型的映射：Page<User> 展开 T 字段时用。
+///
+/// 值里的每个节点都带 origin，所以嵌套/继承展开时不会把调用方的简单名
+/// 带到包装类的作用域里重新解析。
+type Subst = HashMap<String, ScopedType>;
 
-/// 默认视为"必填"的注解（不含 `@`）。
+/// 解析器内部的类型引用：每个节点记住名字写在哪份源码里。
+///
+/// origin 不是解析结果类，而是词法作用域：Result<User> 的 Result 来自
+/// 包装类，User 来自调用方；替换 T 后 User 仍保留调用方的 origin。
+#[derive(Clone, Debug)]
+struct ScopedType {
+    name: String,
+    args: Vec<ScopedArg>,
+    dims: u8,
+    origin: ClassId,
+}
+
+#[derive(Clone, Debug)]
+enum ScopedArg {
+    Type(ScopedType),
+    Wildcard(Option<ScopedType>),
+}
+
+impl ScopedArg {
+    fn as_type(&self) -> Option<&ScopedType> {
+        match self {
+            ScopedArg::Type(ty) | ScopedArg::Wildcard(Some(ty)) => Some(ty),
+            ScopedArg::Wildcard(None) => None,
+        }
+    }
+}
+
+impl ScopedType {
+    fn simple_name(&self) -> &str {
+        self.name.rsplit('.').next().unwrap_or(&self.name)
+    }
+
+    fn first_arg(&self) -> Option<&ScopedType> {
+        self.args.first().and_then(ScopedArg::as_type)
+    }
+
+    /// type_shape / TypeShapes 只按外层名字和 import 匹配，不看泛型实参；
+    /// 元素类型由 element_of 单独处理。这里故意不带 args。
+    fn shape_ref(&self) -> TypeRef {
+        TypeRef { name: self.name.clone(), args: Vec::new(), dims: self.dims }
+    }
+}
+
+/// 默认视为"必填"的注解（不含 @）。
 pub const DEFAULT_REQUIRED_ANNOTATIONS: [&str; 4] = ["NotNull", "NotBlank", "NotEmpty", "NonNull"];
 
 pub struct Resolver<'a> {
@@ -41,43 +87,62 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// 把类型建成一棵字段树；顶层节点的 `name` 为空。
+    /// 把类型建成一棵字段树；顶层节点的 name 为空。
     pub fn build(&self, ty: &TypeRef, from: &ClassInfo) -> Field {
-        self.build_named("", ty, from, &Subst::new(), 0, &mut Vec::new())
+        let origin = self.index.id_of(from);
+        let scoped = self.instantiate(ty, origin, &Subst::new());
+        self.build_named("", &scoped, 0, &mut Vec::new())
     }
 
-    /// 把复合对象摊平成字段列表（用于 `@ModelAttribute` / 无注解参数的 query、form 展开）。
+    /// 把复合对象摊平成字段列表（用于 @ModelAttribute / 无注解参数的 query、form 展开）。
     pub fn fields_of(&self, ty: &TypeRef, from: &ClassInfo) -> Vec<Field> {
         let built = self.build(ty, from);
         built.children
     }
 
-    /// 构造泛型实参的字段树；用户配置里的 `T` / `T[]` 用它。
-    fn element_of(&self, ty: &TypeRef, from: &ClassInfo, depth: usize, stack: &mut Vec<String>) -> Field {
-        ty.args
-            .first()
-            .and_then(TypeArg::as_type)
-            .map(|element| self.build_named("", element, from, &Subst::new(), depth, stack))
+    /// 泛型替换：类型参数节点换成绑定子树，普通节点保留当前作用域。
+    fn instantiate(&self, ty: &TypeRef, origin: ClassId, subst: &Subst) -> ScopedType {
+        if ty.args.is_empty() {
+            if let Some(binding) = subst.get(&ty.name) {
+                let mut out = binding.clone();
+                out.dims = out.dims.saturating_add(ty.dims);
+                return out;
+            }
+        }
+        ScopedType {
+            name: ty.name.clone(),
+            dims: ty.dims,
+            origin,
+            args: ty
+                .args
+                .iter()
+                .map(|arg| match arg {
+                    TypeArg::Type(inner) => ScopedArg::Type(self.instantiate(inner, origin, subst)),
+                    TypeArg::Wildcard(Some(inner)) => {
+                        ScopedArg::Wildcard(Some(self.instantiate(inner, origin, subst)))
+                    }
+                    TypeArg::Wildcard(None) => ScopedArg::Wildcard(None),
+                })
+                .collect(),
+        }
+    }
+
+    /// 构造泛型实参的字段树；用户配置里的 T / T[] 用它。
+    fn element_of(&self, ty: &ScopedType, depth: usize, stack: &mut Vec<String>) -> Field {
+        ty.first_arg()
+            .map(|element| self.build_named("", element, depth, stack))
             .unwrap_or_else(|| Field::new("", Kind::Unknown))
     }
 
-    fn build_named(
-        &self,
-        name: &str,
-        ty: &TypeRef,
-        from: &ClassInfo,
-        subst: &Subst,
-        depth: usize,
-        stack: &mut Vec<String>,
-    ) -> Field {
-        let ty = substitute(ty, subst);
-        let simple = ty.simple_name().to_string();
+    fn build_named(&self, name: &str, ty: &ScopedType, depth: usize, stack: &mut Vec<String>) -> Field {
+        let simple = ty.simple_name();
+        let from = self.index.class(ty.origin);
 
         // 数组
         if ty.dims > 0 {
             let mut inner = ty.clone();
             inner.dims -= 1;
-            let element = self.build_named("", &inner, from, &Subst::new(), depth, stack);
+            let element = self.build_named("", &inner, depth, stack);
             let mut field = Field::new(name, Kind::Array(Box::new(element.kind.clone())));
             field.children = element.children;
             field.enum_values = element.enum_values;
@@ -85,45 +150,45 @@ impl<'a> Resolver<'a> {
         }
 
         // 内建类型
-        if let Some(kind) = builtin_kind(&simple) {
+        if let Some(kind) = builtin_kind(simple) {
             return Field::new(name, kind);
         }
 
         // Optional / AtomicReference：直接看里面的类型
         if simple == "Optional" || simple == "AtomicReference" {
-            return match first_type_arg(&ty) {
-                Some(inner) => self.build_named(name, &inner, from, &Subst::new(), depth, stack),
+            return match ty.first_arg() {
+                Some(inner) => self.build_named(name, inner, depth, stack),
                 None => Field::new(name, Kind::Unknown),
             };
         }
 
         // ResponseEntity<T> / HttpEntity<T> / Mono<T> …：拆包装
-        if unwrappable(&simple) {
-            return match first_type_arg(&ty) {
-                Some(inner) => self.build_named(name, &inner, from, &Subst::new(), depth, stack),
+        if unwrappable(simple) {
+            return match ty.first_arg() {
+                Some(inner) => self.build_named(name, inner, depth, stack),
                 None => Field::new(name, Kind::Object),
             };
         }
 
         // Flux<T> → 数组
         if simple == "Flux" {
-            return self.build_collection(name, &ty, from, depth, stack);
+            return self.build_collection(name, ty, depth, stack);
         }
 
-        if is_collection(&simple) {
-            return self.build_collection(name, &ty, from, depth, stack);
+        if is_collection(simple) {
+            return self.build_collection(name, ty, depth, stack);
         }
 
-        if is_map(&simple) {
+        if is_map(simple) {
             return Field::new(name, Kind::Map);
         }
 
         // 项目内的类
-        let class = match self.index.resolve(&ty, Some(from)) {
+        let class = match self.index.resolve_name(&ty.name, Some(from)) {
             Hit::Exact(class) => Some(class),
             // 只按简单名猜到的：有多个同名候选就不猜（猜错等于把别的类的字段贴过来）。
             Hit::Fallback(class) => {
-                if self.index.is_ambiguous(&simple) {
+                if self.index.is_ambiguous(simple) {
                     None
                 } else {
                     Some(class)
@@ -159,7 +224,7 @@ impl<'a> Resolver<'a> {
                 }
             }
             stack.push(class.fqn.clone());
-            let children = self.class_fields(class, &inner_subst, from, depth, stack);
+            let children = self.class_fields(class, &inner_subst, depth, stack);
             stack.pop();
             let mut field = Field::object(name, children);
             field.desc = class.doc.summary();
@@ -167,12 +232,13 @@ impl<'a> Resolver<'a> {
         }
 
         // 第三方分页容器 + 用户配置的外部类型。
-        let builtin = type_shape::detect(&ty, from);
-        let user_matched = self.shapes.has_match(&ty, from);
+        let shape_ref = ty.shape_ref();
+        let builtin = type_shape::detect(&shape_ref, from);
+        let user_matched = self.shapes.has_match(&shape_ref, from);
         if builtin.is_some() || user_matched {
-            let element = self.element_of(&ty, from, depth, stack);
+            let element = self.element_of(ty, depth, stack);
             let user_fields =
-                if user_matched { self.shapes.build_matched(&ty, from, &element) } else { None };
+                if user_matched { self.shapes.build_matched(&shape_ref, from, &element) } else { None };
 
             match (builtin, user_fields) {
                 (Some(shape), Some(user_fields)) => {
@@ -192,17 +258,10 @@ impl<'a> Resolver<'a> {
         Field::new(name, Kind::Unknown)
     }
 
-    fn build_collection(
-        &self,
-        name: &str,
-        ty: &TypeRef,
-        from: &ClassInfo,
-        depth: usize,
-        stack: &mut Vec<String>,
-    ) -> Field {
-        match first_type_arg(ty) {
+    fn build_collection(&self, name: &str, ty: &ScopedType, depth: usize, stack: &mut Vec<String>) -> Field {
+        match ty.first_arg() {
             Some(element) => {
-                let built = self.build_named("", &element, from, &Subst::new(), depth, stack);
+                let built = self.build_named("", element, depth, stack);
                 let mut field = Field::new(name, Kind::Array(Box::new(built.kind.clone())));
                 field.children = built.children;
                 field.enum_values = built.enum_values;
@@ -213,23 +272,19 @@ impl<'a> Resolver<'a> {
     }
 
     /// 展开一个类的字段：父类在前，子类覆盖同名；跳过 static/transient/被忽略的。
-    fn class_fields(
-        &self,
-        class: &ClassInfo,
-        subst: &Subst,
-        from: &ClassInfo,
-        depth: usize,
-        stack: &mut Vec<String>,
-    ) -> Vec<Field> {
+    fn class_fields(&self, class: &ClassInfo, subst: &Subst, depth: usize, stack: &mut Vec<String>) -> Vec<Field> {
         let mut out: Vec<Field> = Vec::new();
+        let class_id = self.index.id_of(class);
 
         for parent_ref in &class.extends {
-            let parent_ty = substitute(parent_ref, subst);
-            let Some(parent) = self.index.find(&parent_ty, Some(class)) else {
+            let parent_ty = self.instantiate(parent_ref, class_id, subst);
+            let parent_origin = self.index.class(parent_ty.origin);
+            let Some(parent) = self.index.find_name(&parent_ty.name, Some(parent_origin)) else {
                 // 外部父类没有源码，但用户可以为它配置字段。
-                if self.shapes.has_match(&parent_ty, class) {
-                    let element = self.element_of(&parent_ty, class, depth, stack);
-                    if let Some(extra) = self.shapes.build_matched(&parent_ty, class, &element) {
+                let shape_ref = parent_ty.shape_ref();
+                if self.shapes.has_match(&shape_ref, parent_origin) {
+                    let element = self.element_of(&parent_ty, depth, stack);
+                    if let Some(extra) = self.shapes.build_matched(&shape_ref, parent_origin, &element) {
                         out.extend(extra);
                     }
                 }
@@ -245,14 +300,15 @@ impl<'a> Resolver<'a> {
                 }
             }
             let mut parent_stack = stack.clone();
-            out.extend(self.class_fields(parent, &parent_subst, from, depth, &mut parent_stack));
+            out.extend(self.class_fields(parent, &parent_subst, depth, &mut parent_stack));
         }
 
         for field in &class.fields {
             if field.is_static || field.is_transient || ignored(field) {
                 continue;
             }
-            let mut built = self.build_named(&json_name(field), &field.ty, class, subst, depth + 1, stack);
+            let field_ty = self.instantiate(&field.ty, class_id, subst);
+            let mut built = self.build_named(&json_name(field), &field_ty, depth + 1, stack);
             // record 组件的说明写在类级 Javadoc 的 @param 里，字段本身没有文档。
             let mut desc = describe_field(field);
             if class.kind == ClassKind::Record && desc.trim().is_empty() {
@@ -280,38 +336,13 @@ impl<'a> Resolver<'a> {
             .type_params
             .first()
             .and_then(|param| subst.get(param))
-            .map(|ty| self.build_named("", ty, class, &Subst::new(), depth, stack))
+            .map(|ty| self.build_named("", ty, depth, stack))
             .unwrap_or_else(|| Field::new("", Kind::Unknown));
         if let Some(extra) = self.shapes.build_matched_for_class(&class.fqn, &class.simple, &element) {
             return type_shape::merge_fields(deduped, extra);
         }
         deduped
     }
-}
-
-/// 泛型替换：把类型参数换成实参；`T[]` 这种带维度的也处理。
-pub fn substitute(ty: &TypeRef, subst: &Subst) -> TypeRef {
-    if let Some(replacement) = subst.get(&ty.name) {
-        if ty.args.is_empty() {
-            let mut out = replacement.clone();
-            out.dims = out.dims.saturating_add(ty.dims);
-            return out;
-        }
-    }
-    let args = ty
-        .args
-        .iter()
-        .map(|arg| match arg {
-            TypeArg::Type(inner) => TypeArg::Type(substitute(inner, subst)),
-            TypeArg::Wildcard(Some(inner)) => TypeArg::Wildcard(Some(substitute(inner, subst))),
-            other => other.clone(),
-        })
-        .collect();
-    TypeRef { name: ty.name.clone(), args, dims: ty.dims }
-}
-
-fn first_type_arg(ty: &TypeRef) -> Option<TypeRef> {
-    ty.args.first().and_then(|arg| arg.as_type().cloned())
 }
 
 /// 内建类型 → JSON 类型。返回 `None` 表示"可能是项目里的类"。
@@ -977,5 +1008,212 @@ class User { private long id; }
         let page = resolver.build(&ty, class);
         let names: Vec<&str> = page.children.iter().map(|field| field.name.as_str()).collect();
         assert_eq!(names, vec!["pageNo", "pageSize", "extra"]);
+    }
+
+    fn index_of(sources: Vec<(&str, &str)>) -> TypeIndex {
+        let sources: Vec<(String, String)> =
+            sources.into_iter().map(|(path, text)| (path.to_string(), text.to_string())).collect();
+        TypeIndex::build_from_sources(&sources)
+    }
+
+    fn scope_index() -> TypeIndex {
+        index_of(vec![
+            ("/p/com/common/Result.java", "package com.common; public class Result<T> { private T data; }"),
+            ("/p/com/common/User.java", "package com.common; public class User { private String beta; }"),
+            ("/p/com/foo/User.java", "package com.foo; public class User { private String alpha; }"),
+            (
+                "/p/com/web/Ctl.java",
+                "package com.web; import com.common.Result; import com.foo.User; public class Ctl {}",
+            ),
+        ])
+    }
+
+    fn result_of(arg: TypeRef) -> TypeRef {
+        TypeRef { name: "Result".into(), args: vec![TypeArg::Type(arg)], dims: 0 }
+    }
+
+    fn build_from(index: &TypeIndex, from_fqn: &str, ty: &TypeRef) -> Field {
+        let class = index.by_fqn(from_fqn).unwrap();
+        Resolver::new(index, 10).build(ty, class)
+    }
+
+    fn child<'a>(field: &'a Field, name: &str) -> &'a Field {
+        field.children.iter().find(|field| field.name == name).unwrap_or_else(|| {
+            panic!("字段 {name} 不存在，现有字段：{:?}", field.children.iter().map(|f| &f.name).collect::<Vec<_>>())
+        })
+    }
+
+    fn names(field: &Field) -> Vec<&str> {
+        field.children.iter().map(|field| field.name.as_str()).collect()
+    }
+
+    #[test]
+    fn generic_argument_uses_the_callers_scope() {
+        let index = scope_index();
+        let tree = build_from(&index, "com.web.Ctl", &result_of(TypeRef::named("User")));
+        let data = child(&tree, "data");
+        assert!(names(data).contains(&"alpha"), "{:?}", names(data));
+        assert!(!names(data).contains(&"beta"), "不能解析成包装类同包的 User：{:?}", names(data));
+    }
+
+    #[test]
+    fn nested_generic_argument_uses_the_callers_scope() {
+        let index = scope_index();
+        let list = TypeRef { name: "List".into(), args: vec![TypeArg::Type(TypeRef::named("User"))], dims: 0 };
+        let tree = build_from(&index, "com.web.Ctl", &result_of(list));
+        let data = child(&tree, "data");
+        assert_eq!(data.kind.label(), "object[]");
+        assert!(names(data).contains(&"alpha"), "{:?}", names(data));
+        assert!(!names(data).contains(&"beta"));
+    }
+
+    #[test]
+    fn array_generic_argument_uses_the_callers_scope() {
+        let index = scope_index();
+        let tree = build_from(&index, "com.web.Ctl", &result_of(TypeRef { name: "User".into(), dims: 1, ..TypeRef::default() }));
+        let data = child(&tree, "data");
+        assert_eq!(data.kind.label(), "object[]");
+        assert!(names(data).contains(&"alpha"), "{:?}", names(data));
+        assert!(!names(data).contains(&"beta"));
+    }
+
+    #[test]
+    fn inherited_generic_argument_uses_the_callers_scope() {
+        let index = index_of(vec![
+            ("/p/com/common/Base.java", "package com.common; public class Base<T> { private T data; }"),
+            ("/p/com/common/Result.java", "package com.common; public class Result<T> extends Base<T> {}"),
+            ("/p/com/common/User.java", "package com.common; public class User { private String beta; }"),
+            ("/p/com/foo/User.java", "package com.foo; public class User { private String alpha; }"),
+            (
+                "/p/com/web/Ctl.java",
+                "package com.web; import com.common.Result; import com.foo.User; public class Ctl {}",
+            ),
+        ]);
+        let tree = build_from(&index, "com.web.Ctl", &result_of(TypeRef::named("User")));
+        let data = child(&tree, "data");
+        assert!(names(data).contains(&"alpha"), "{:?}", names(data));
+        assert!(!names(data).contains(&"beta"));
+    }
+
+    #[test]
+    fn wrapper_field_and_generic_argument_keep_their_own_scopes() {
+        let index = index_of(vec![
+            (
+                "/p/com/common/Result.java",
+                "package com.common; public class Result<T> { private Page<T> page; }",
+            ),
+            ("/p/com/common/Page.java", "package com.common; public class Page<X> { private X item; }"),
+            ("/p/com/common/User.java", "package com.common; public class User { private String beta; }"),
+            ("/p/com/foo/User.java", "package com.foo; public class User { private String alpha; }"),
+            (
+                "/p/com/web/Ctl.java",
+                "package com.web; import com.common.Result; import com.foo.User; public class Ctl {}",
+            ),
+        ]);
+        let tree = build_from(&index, "com.web.Ctl", &result_of(TypeRef::named("User")));
+        let item = child(child(&tree, "page"), "item");
+        assert!(names(item).contains(&"alpha"), "{:?}", names(item));
+        assert!(!names(item).contains(&"beta"));
+    }
+
+    #[test]
+    fn external_generic_argument_is_not_hijacked_by_the_wrapper_scope() {
+        let index = index_of(vec![
+            ("/p/com/common/Result.java", "package com.common; public class Result<T> { private T data; }"),
+            ("/p/com/common/User.java", "package com.common; public class User { private String beta; }"),
+            (
+                "/p/com/web/Ctl.java",
+                "package com.web; import com.common.Result; import com.foo.User; public class Ctl {}",
+            ),
+        ]);
+        let tree = build_from(&index, "com.web.Ctl", &result_of(TypeRef::named("User")));
+        let data = child(&tree, "data");
+        assert!(!names(data).contains(&"beta"), "外部类型不能退回包装类包内的同名类：{:?}", names(data));
+    }
+
+    #[test]
+    fn qualified_external_generic_argument_is_not_hijacked_by_the_wrapper_scope() {
+        let index = index_of(vec![
+            ("/p/com/common/Result.java", "package com.common; public class Result<T> { private T data; }"),
+            ("/p/com/common/User.java", "package com.common; public class User { private String beta; }"),
+            (
+                "/p/com/web/Ctl.java",
+                "package com.web; import com.common.Result; public class Ctl {}",
+            ),
+        ]);
+        let tree = build_from(&index, "com.web.Ctl", &result_of(TypeRef::named("com.foo.User")));
+        let data = child(&tree, "data");
+        assert!(!names(data).contains(&"beta"), "完整名外部类型不能退回同包同名类：{:?}", names(data));
+    }
+
+    #[test]
+    fn external_page_field_element_uses_the_callers_scope() {
+        let index = index_of(vec![
+            (
+                "/p/com/common/Result.java",
+                "package com.common; public class Result<T> { private org.springframework.data.domain.Page<T> page; }",
+            ),
+            ("/p/com/common/User.java", "package com.common; public class User { private String beta; }"),
+            ("/p/com/foo/User.java", "package com.foo; public class User { private String alpha; }"),
+            (
+                "/p/com/web/Ctl.java",
+                "package com.web; import com.common.Result; import com.foo.User; public class Ctl {}",
+            ),
+        ]);
+        let tree = build_from(&index, "com.web.Ctl", &result_of(TypeRef::named("User")));
+        let page = child(&tree, "page");
+        let content = child(page, "content");
+        assert!(names(content).contains(&"alpha"), "{:?}", names(page));
+        assert!(!names(content).contains(&"beta"));
+    }
+
+    #[test]
+    fn qualified_spring_page_is_not_hijacked_by_a_same_package_page() {
+        let index = index_of(vec![
+            ("/p/com/acme/web/Page.java", "package com.acme.web; public class Page { private int total; }"),
+            ("/p/com/acme/web/User.java", "package com.acme.web; public class User { private long id; }"),
+            ("/p/com/acme/web/Ctl.java", "package com.acme.web; public class Ctl {}"),
+        ]);
+        let ty = TypeRef {
+            name: "org.springframework.data.domain.Page".into(),
+            args: vec![TypeArg::Type(TypeRef::named("User"))],
+            dims: 0,
+        };
+        let page = build_from(&index, "com.acme.web.Ctl", &ty);
+        assert!(names(&page).contains(&"content"), "{:?}", names(&page));
+        assert!(names(&page).contains(&"totalElements"));
+        assert!(!names(&page).contains(&"total"), "完整名必须按 Spring Page 处理");
+    }
+
+    #[test]
+    fn wildcard_generic_argument_uses_the_callers_scope() {
+        let index = scope_index();
+        let ty = TypeRef {
+            name: "Result".into(),
+            args: vec![TypeArg::Wildcard(Some(TypeRef::named("User")))],
+            dims: 0,
+        };
+        let tree = build_from(&index, "com.web.Ctl", &ty);
+        let data = child(&tree, "data");
+        assert!(names(data).contains(&"alpha"), "{:?}", names(data));
+        assert!(!names(data).contains(&"beta"));
+    }
+
+    #[test]
+    fn ambiguous_generic_argument_is_not_guessed() {
+        let index = index_of(vec![
+            ("/p/com/common/Result.java", "package com.common; public class Result<T> { private T data; }"),
+            ("/p/com/common/User.java", "package com.common; public class User { private String beta; }"),
+            ("/p/com/foo/User.java", "package com.foo; public class User { private String alpha; }"),
+            ("/p/com/bar/User.java", "package com.bar; public class User { private String gamma; }"),
+            (
+                "/p/com/web/Ctl.java",
+                "package com.web; import com.common.Result; public class Ctl {}",
+            ),
+        ]);
+        let tree = build_from(&index, "com.web.Ctl", &result_of(TypeRef::named("User")));
+        let data = child(&tree, "data");
+        assert_eq!(data.kind, Kind::Unknown, "简单名有多个候选且调用方没有 import 时不能猜");
+        assert!(data.children.is_empty(), "{:?}", names(data));
     }
 }

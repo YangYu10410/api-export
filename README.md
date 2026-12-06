@@ -15,7 +15,7 @@
 | `rustc` / `cargo` | 1.100.1（`edition = "2024"`，`wasm32-wasip2` 已安装） |
 | SDK 依赖 | `openidea-plugin` tag `v0.1.57`（`ceb02085`）可拉取、可编译 |
 | `cargo check --all-targets` | 通过，0 warning |
-| `cargo test` | 159 个测试通过，0 失败，0 忽略 |
+| `cargo test` | 173 个测试通过，0 失败，0 忽略 |
 | `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 759,220 字节（v0.8.1） |
 | 装进 OpenIDEA 实测 | 已验证：右键命令、OpenAPI、Postman、复制、`.http`、服务器端口推断 |
 
@@ -181,6 +181,8 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 - 服务器地址推断只读当前 Controller 所在模块（或项目根）的 `src/main/resources/application.{properties,yml,yaml}`，不解析 `application-<profile>` 和远程配置；多模块端口不同或用了 profile 的项目请手动填 `serverBaseUrl`。
 - 不读取 `.easy.api.config` 与 Groovy 规则脚本；需要自定义时改插件设置或提 issue。
 - 类型解析按 Java 作用域规则：完整名 → 显式 import → 同包 → 通配 import → 简单名。
+  带点的完整名/嵌套类名在索引里找不到时按外部类型处理，不再退回同包/import 的同名类；
+  泛型实参按**实参书写处**的作用域解析，不随包装类改变。
   显式 import 指向项目外的类（例如 Spring Data 的 `Page`）**不会再退回项目内的同名类**；
   只剩简单名且有多个同名候选时不猜，退化成 `object`。
 - 第三方分页容器按约定 JSON 形态输出：

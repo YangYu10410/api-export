@@ -15,6 +15,13 @@ pub struct TypeIndex {
     by_simple: HashMap<String, Vec<usize>>,
 }
 
+/// 类在索引里的位置。
+///
+/// 解析器用它记录“一个类型名字写在哪份源码里”，避免把同一个简单名带到
+/// 另一个类的作用域后解析成同名的另一个类。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClassId(usize);
+
 /// 一次类型解析的结果。
 ///
 /// 之所以要区分"有依据的命中"和"只按简单名猜的"，是因为猜错比解析不出来更糟：
@@ -24,7 +31,7 @@ pub enum Hit<'a> {
     Exact(&'a ClassInfo),
     /// 没有 import 或同包佐证，只按简单名找到了候选。
     Fallback(&'a ClassInfo),
-    /// 名字被显式 import 指向项目外的类（第三方库），本插件没有它的源码。
+    /// 外部库类型：显式 import 指向项目外，或带点的完整名/嵌套类名在索引里没有。
     External,
     /// 完全找不到线索。
     Missing,
@@ -67,6 +74,21 @@ impl TypeIndex {
         self.by_fqn.get(fqn).map(|i| &self.classes[*i])
     }
 
+    /// 类的索引位置。输入必须来自同一个 `TypeIndex`。
+    pub(crate) fn id_of(&self, class: &ClassInfo) -> ClassId {
+        let id = self
+            .by_fqn
+            .get(&class.fqn)
+            .copied()
+            .unwrap_or_else(|| panic!("class {} is not in this TypeIndex", class.fqn));
+        ClassId(id)
+    }
+
+    /// 按索引位置取类。`ClassId` 只能由 [`id_of`](Self::id_of) 产生。
+    pub(crate) fn class(&self, id: ClassId) -> &ClassInfo {
+        &self.classes[id.0]
+    }
+
     /// 简单名是否对应多个类（用于日志告警，避免同一个名字反复报）。
     pub fn is_ambiguous(&self, simple: &str) -> bool {
         self.by_simple.get(simple).is_some_and(|list| list.len() > 1)
@@ -77,11 +99,17 @@ impl TypeIndex {
     /// 顺序遵循 Java 的解析规则：完整名 → 外部类.嵌套类 → 显式单类型 import → 同包 →
     /// 通配 import → 简单名。
     ///
-    /// 关键一点：**显式 import 命中名字、但项目里没有这个类，是决定性的**——说明它是外部库类型，
-    /// 不能再退化成"项目里同名类"。这正是 `import org.springframework.data.domain.Page;`
-    /// 被解析成项目内自定义 `Page` 的原因。
+    /// 关键点：
+    /// - **显式 import 命中名字、但项目里没有这个类，是决定性的**：说明它是外部库类型，
+    ///   不能再退化成"项目里同名类"。
+    /// - **带点的名字是绝对引用**：完整名/嵌套类都没命中时就是外部类型，不再按简单名回退。
     pub fn resolve(&self, ty: &TypeRef, from: Option<&ClassInfo>) -> Hit<'_> {
-        let name = ty.name.trim();
+        self.resolve_name(&ty.name, from)
+    }
+
+    /// [`resolve`](Self::resolve) 的名字版；`name` 可以是被泛型替换后的裸名字。
+    pub(crate) fn resolve_name(&self, name: &str, from: Option<&ClassInfo>) -> Hit<'_> {
+        let name = name.trim();
         if name.is_empty() {
             return Hit::Missing;
         }
@@ -93,17 +121,22 @@ impl TypeIndex {
 
         // 2. `Foo.Bar`（外部类.嵌套类）：先解析外层，再拼 FQN
         if let Some((outer, rest)) = name.split_once('.') {
-            if let Hit::Exact(base) = self.resolve(&TypeRef::named(outer), from) {
+            if let Hit::Exact(base) = self.resolve_name(outer, from) {
                 if let Some(class) = self.by_fqn(&format!("{}.{}", base.fqn, rest)) {
                     return Hit::Exact(class);
                 }
             }
         }
 
-        let simple = name.rsplit('.').next().unwrap_or(name);
+        // 3. 带点的名字是绝对引用；索引里没有就是外部类型，不能再用 import/同包猜。
+        if name.contains('.') {
+            return Hit::External;
+        }
+
+        let simple = name;
 
         if let Some(from) = from {
-            // 3. 显式单类型 import（Java 里它会遮蔽同包的通配可见性）
+            // 4. 显式单类型 import（Java 里它会遮蔽同包的通配可见性）
             let mut imported_outside = false;
             for import in &from.imports {
                 if import.ends_with(".*") {
@@ -120,14 +153,14 @@ impl TypeIndex {
                 return Hit::External;
             }
 
-            // 4. 同包
+            // 5. 同包
             let same_package =
                 if from.package.is_empty() { simple.to_string() } else { format!("{}.{}", from.package, simple) };
             if let Some(class) = self.by_fqn(&same_package) {
                 return Hit::Exact(class);
             }
 
-            // 5. 通配 import：`a.b.*` + `Foo` → `a.b.Foo`
+            // 6. 通配 import：`a.b.*` + `Foo` → `a.b.Foo`
             for import in &from.imports {
                 if let Some(base) = import.strip_suffix(".*") {
                     if let Some(class) = self.by_fqn(&format!("{base}.{simple}")) {
@@ -137,7 +170,7 @@ impl TypeIndex {
             }
         }
 
-        // 6. 只剩简单名这一条线索
+        // 7. 只剩简单名这一条线索
         match self.by_simple.get(simple) {
             Some(list) if !list.is_empty() => Hit::Fallback(&self.classes[list[0]]),
             _ => Hit::Missing,
@@ -148,7 +181,12 @@ impl TypeIndex {
     ///
     /// `External` / `Missing` 都返回 `None`，绝不回退成同名猜测。
     pub fn find(&self, ty: &TypeRef, from: Option<&ClassInfo>) -> Option<&ClassInfo> {
-        match self.resolve(ty, from) {
+        self.find_name(&ty.name, from)
+    }
+
+    /// [`find`](Self::find) 的名字版。
+    pub(crate) fn find_name(&self, name: &str, from: Option<&ClassInfo>) -> Option<&ClassInfo> {
+        match self.resolve_name(name, from) {
             Hit::Exact(class) | Hit::Fallback(class) => Some(class),
             Hit::External | Hit::Missing => None,
         }
@@ -348,5 +386,53 @@ public class UserDTO { private String name; }
         assert!(index.has_annotation_in_chain(ctl, "RestController"));
         let chain: Vec<&str> = index.class_chain(ctl).iter().map(|c| c.simple.as_str()).collect();
         assert_eq!(chain, vec!["Ctl", "Api"]);
+    }
+
+    #[test]
+    fn qualified_external_name_is_not_guessed_as_a_same_package_class() {
+        // 完整名是绝对引用：索引里没有就是外部类型，不能退化成同包的同名类。
+        let sources = vec![
+            (
+                "/p/com/acme/web/User.java".to_string(),
+                "package com.acme.web;\npublic class User { private String beta; }\n".to_string(),
+            ),
+            (
+                "/p/com/acme/web/Ctl.java".to_string(),
+                "package com.acme.web;\npublic class Ctl {}\n".to_string(),
+            ),
+        ];
+        let index = TypeIndex::build_from_sources(&sources);
+        let ctl = index.by_fqn("com.acme.web.Ctl").unwrap();
+        assert!(matches!(index.resolve(&TypeRef::named("com.other.User"), Some(ctl)), Hit::External));
+        assert!(index.find(&TypeRef::named("com.other.User"), Some(ctl)).is_none());
+    }
+
+    #[test]
+    fn qualified_project_name_and_nested_class_still_resolve() {
+        let sources = vec![
+            (
+                "/p/com/acme/dto/User.java".to_string(),
+                "package com.acme.dto;\npublic class User { private long id; }\n".to_string(),
+            ),
+            (
+                "/p/com/acme/web/Outer.java".to_string(),
+                "package com.acme.web;\npublic class Outer { public static class Inner { private int value; } }\n"
+                    .to_string(),
+            ),
+            (
+                "/p/com/acme/web/Ctl.java".to_string(),
+                "package com.acme.web;\npublic class Ctl {}\n".to_string(),
+            ),
+        ];
+        let index = TypeIndex::build_from_sources(&sources);
+        let ctl = index.by_fqn("com.acme.web.Ctl").unwrap();
+        assert!(matches!(
+            index.resolve(&TypeRef::named("com.acme.dto.User"), Some(ctl)),
+            Hit::Exact(class) if class.fqn == "com.acme.dto.User"
+        ));
+        assert!(matches!(
+            index.resolve(&TypeRef::named("Outer.Inner"), Some(ctl)),
+            Hit::Exact(class) if class.fqn == "com.acme.web.Outer.Inner"
+        ));
     }
 }

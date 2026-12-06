@@ -107,6 +107,9 @@
 
 简单名按 Java 的作用域规则解析：完整名 → 显式单类型 import → 同包 → 通配 import → 简单名。
 
+带点的名字（`com.foo.User`、`Outer.Inner`）是绝对引用：完整名/嵌套类都没命中时按外部类型处理，
+不再退回同包/import 的同名类。
+
 - **显式 import 命中名字、但项目里没有这个类** → 判定为外部库类型（如
   `import org.springframework.data.domain.Page;`），**不再退回项目内的同名类**。
   旧实现会退回，导致 `Page<ModelResp>` 被解析成项目里另一个 `Page`，字段整段是错的。
@@ -145,6 +148,8 @@
 
 ### 2.4 泛型与继承
 - 类级类型参数在展开字段时替换：`Page<User>` 里的 `T` → `User`。
+- 泛型实参的简单名按**实参书写处**（Controller/DTO 文件）的 import/同包解析，不随被展开的包装类改变；
+  嵌套实参和父类实参同理。
 - 父类带参数时按子类实参替换（`class UserPage extends Page<User>`）。
 - 未提供的类型参数 → `object`。
 
@@ -159,7 +164,7 @@
 
 ### 3.1 文件
 - 路径：`<markdownDir>/<文件名>.md`；`markdownDir` 默认 `docs`。
-- 文件名：类 Javadoc 首行（去掉 markdown 标记与首尾空白）> 类简单名；把 `\ / : * ? " < > |` 替换为 `-`；长度截到 80 字符；空则用简单名。
+- 文件名：类 Javadoc 首行（去掉 markdown 标记、首尾空白和末尾句末标点）> 类简单名；把 `\ / : * ? " < > |` 替换为 `-`；长度截到 80 字符；空则用简单名。
 - 编码 UTF-8，换行 `\n`。
 
 ### 3.2 结构（单 Controller 一个文件）

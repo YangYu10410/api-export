@@ -7,7 +7,7 @@
 ## 0. 当前状态（2026-12）
 
 - **已验证：编译、测试、wasm 打包全部通过。** 环境 rustc/cargo 1.100.1；SDK `openidea-plugin` tag `v0.1.57`（`ceb02085`）。
-- `cargo check --all-targets` 0 warning；`cargo test` **159 passed / 0 failed / 0 ignored**；
+- `cargo check --all-targets` 0 warning；`cargo test` **173 passed / 0 failed / 0 ignored**；
   `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（759,220 字节，组件头 `0d 00 01 00`）。
 - 0.8.0：OpenAPI 3 JSON/YAML、Postman Collection v2.1、右键方法级 Markdown/YAPI、复制路径/URL/cURL、生成 `.http`；服务器地址留空时按项目 `application.*` 的 `server.port` 推断。
 - 0.8.1：插件 id 改为 `yangyu.api-export`，发布签名包上架 OpenIDEA 社区市场（无功能改动）。
@@ -220,7 +220,7 @@ JSON Schema 数组元素丢枚举值、同一文件多个 Controller 时只导�
 |---|---|---|
 | 没有 PSI/类型推断 | 复杂写法识别不出 | 只依赖声明类型；失败文件跳过并记日志；README 列限制 |
 | 手写解析器 bug | 漏接口或字段 | fixture 驱动；真实项目回归；解析异常不中断整体 |
-| 同名类 | 解析到错误 DTO | import → 同包 → 唯一简单名；歧义取首个 + 日志告警 |
+| 同名类 | 解析到错误 DTO | 泛型实参保留书写作用域；完整名不回退；歧义不猜 |
 | `write_file` 被拒（目标有未保存改动） | 该文件失败 | 捕获 `Invalid`，提示"请先保存"，继续下一个 |
 | 网络授权未给 | 推送失败 | 统一提示去 Settings Apply，并暴露 `open_setting` 入口 |
 | SDK tag 不匹配 | 编译/加载失败 | `git ls-remote --tags` 对照版本 |

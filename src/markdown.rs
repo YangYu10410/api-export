@@ -28,6 +28,7 @@ pub fn file_stem(controller_desc: &str, controller: &str) -> String {
         .chars()
         .filter(|c| !matches!(c, '*' | '`' | '#' | '[' | ']' | '_'))
         .collect();
+    let cleaned = trim_trailing_punctuation(&cleaned);
 
     let mut out = String::new();
     for ch in cleaned.chars() {
@@ -38,11 +39,22 @@ pub fn file_stem(controller_desc: &str, controller: &str) -> String {
         }
     }
 
-    let out = out.trim().trim_matches('.').trim().to_string();
+    let out = trim_trailing_punctuation(out.trim()).trim_matches('.').trim().to_string();
     if out.is_empty() {
         return controller.chars().take(80).collect();
     }
-    out.chars().take(80).collect::<String>().trim().trim_matches('.').trim().to_string()
+    let truncated: String = out.chars().take(80).collect();
+    trim_trailing_punctuation(truncated.trim()).trim_matches('.').trim().to_string()
+}
+
+/// 去掉文件名末尾的句末标点（中英文句号、问号、感叹号、分号、冒号、逗号、省略号）。
+fn trim_trailing_punctuation(value: &str) -> &str {
+    value.trim_end_matches(|ch: char| {
+        matches!(
+            ch,
+            '.' | '。' | '．' | '!' | '！' | '?' | '？' | ';' | '；' | ':' | '：' | ',' | '，' | '、' | '…'
+        )
+    })
 }
 
 fn push_doc(lines: &mut Vec<String>, doc: &ApiDoc, labels: &Labels) {
@@ -311,5 +323,12 @@ mod tests {
         assert_eq!(file_stem("a/b:c", "X"), "a-b-c");
         assert_eq!(file_stem("  ", "X"), "X");
         assert!(file_stem(&"长".repeat(200), "X").chars().count() <= 80);
+        assert_eq!(
+            file_stem("API Export 手工验收 Controller。", "UserController"),
+            "API Export 手工验收 Controller"
+        );
+        assert_eq!(file_stem("用户接口！？", "X"), "用户接口");
+        assert_eq!(file_stem("接口：", "X"), "接口");
+        assert_eq!(file_stem("a/b:c?", "X"), "a-b-c");
     }
 }
