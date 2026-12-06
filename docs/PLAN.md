@@ -8,8 +8,9 @@
 
 - **已验证：编译、测试、wasm 打包全部通过。** 环境 rustc/cargo 1.100.1；SDK `openidea-plugin` tag `v0.1.57`（`ceb02085`）。
 - `cargo check --all-targets` 0 warning；`cargo test` **173 passed / 0 failed / 0 ignored**；
-  `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（759,220 字节，组件头 `0d 00 01 00`）。
+  `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（759,994 字节，组件头 `0d 00 01 00`）。
 - 0.8.0：OpenAPI 3 JSON/YAML、Postman Collection v2.1、右键方法级 Markdown/YAPI、复制路径/URL/cURL、生成 `.http`；服务器地址留空时按项目 `application.*` 的 `server.port` 推断。
+- 0.8.2：修复泛型实参按书写作用域解析，避免包装类同包同名类劫持；完整名不再回退简单名；Markdown 文件名去掉末尾句末标点。
 - 0.8.1：插件 id 改为 `yangyu.api-export`，发布签名包上架 OpenIDEA 社区市场（无功能改动）。
 - 0.7.1：支持自定义组合注解（同文件/跨文件）、使用处参数覆盖、指向 `@RequestMapping` 的 `@AliasFor`。
 - 0.7.0：支持接口/父类方法映射继承；无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。
@@ -180,7 +181,7 @@ JSON Schema 数组元素丢枚举值、同一文件多个 Controller 时只导�
 - [x] `cargo check` 通过（首个里程碑的**唯一**硬门槛）
 
 ### M1 — 骨架可装
-- [x] `cargo build --release --target wasm32-wasip2` 产出 wasm（`dist/plugin.wasm`，759,220 字节）
+- [x] `cargo build --release --target wasm32-wasip2` 产出 wasm（`dist/plugin.wasm`，759,994 字节）
 - [x] `plugin.toml` / `settings/*.schema.json` 通过 IDE 的安装校验（`Install Plugin from Disk…` 或 `openidea-plugin check`）
 - [x] 右键菜单与关键命令在 IDE 里可见、可执行
 

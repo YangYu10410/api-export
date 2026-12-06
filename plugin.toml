@@ -1,13 +1,13 @@
 # OpenIDEA 插件清单。字段含义见 openidea/plugins/README.md §2。
 id = "yangyu.api-export"
 name = "API Export"
-version = "0.8.1"
+version = "0.8.2"
 description = "把 Spring MVC Controller 导出成 Markdown、OpenAPI、Postman，推送到 YAPI；可按接口多选。"
 # publisher：yangyu；插件 id 的前缀就是 publisher。
 authors = ["YangYu <yangyu10410@163.com>"]
 # 仓库地址：https://github.com/YangYu10410/api-export
 license = "Apache-2.0"
-change-notes = "0.8.1 — 插件 id 改为 yangyu.api-export，发布签名包上架 OpenIDEA 社区市场；无功能改动。"
+change-notes = "0.8.2 — 修复泛型实参按书写作用域解析，避免包装类同包同名类劫持；完整名不再回退简单名；Markdown 文件名去掉末尾句末标点。"
 categories = ["tools"]
 icon = "icon.svg"
 # 组件按 SDK v0.1.57 构建，链接的是 openidea:plugin@1.20.0，
