@@ -391,7 +391,8 @@
 | YAPI | `yapiServer` | string | `""` | YAPI 地址，`http(s)://host[:port]` |
 | YAPI | `yapiSwitchNotice` | boolean | `true` | 推送时通知项目成员 |
 | Markdown | `markdownDir` | string | `docs` | Markdown 输出目录（项目相对路径） |
-| Markdown | `markdownOpenAfterExport` | boolean | `true` | 导出后打开文件 |
+| Markdown | `markdownOpenAfterExport` | boolean | `true` | 导出后打开文件（Markdown / OpenAPI / Postman） |
+| 导出 | `panelOpenAfterExport` | boolean | `false` | 面板导出后打开最后写入的文件 |
 
 Token 不在设置里（避免明文进 IDE 设置文件），存在插件 storage `yapiToken`；
 YAPI 页的「设置 YAPI Token」按钮和选择面板底部的输入框都写同一个 key。
@@ -413,11 +414,12 @@ YAPI 页的「设置 YAPI Token」按钮和选择面板底部的输入框都写�
   `openapiDir/<stem>.json|yaml`、`postmanDir/<stem>.postman_collection.json`；
   `<stem>` 与单 Controller 导出一致（`markdown::file_stem`）。
 - OpenAPI / Postman 使用与 Tools 命令相同的服务器地址推断（`serverBaseUrl` 留空时
-  `http://localhost:<server.port>`）；面板不自动打开导出文件。
+  `http://localhost:<server.port>`）；面板导出后是否打开最后写入的文件由
+  `panelOpenAfterExport` 控制（默认关）。
 
 ### 5.2.2 右键菜单
 
-「右键菜单」页有 12 个 boolean，控制编辑器右键 `API Export` 子菜单显示哪些命令。
+「右键菜单」页有 18 个 boolean，控制编辑器右键 `API Export` 子菜单显示哪些命令。
 插件启动（`on-startup-finished`）和设置页 Apply（`settings-changed`）后，用
 `host::set_context` 写成 `plugin.yangyu.api-export.menu-*`；`plugin.toml` 的
 `editor.context` 条目用 `when` 引用这些键。
@@ -427,6 +429,12 @@ YAPI 页的「设置 YAPI Token」按钮和选择面板底部的输入框都写�
 | `menuExportSelected` | true | 选择接口导出… |
 | `menuCurrentMarkdown` | true | 导出当前接口为 Markdown |
 | `menuCurrentYapi` | true | 推送当前接口到 YAPI |
+| `menuCurrentOpenapiJson` | true | 导出当前接口为 OpenAPI JSON |
+| `menuCurrentOpenapiYaml` | true | 导出当前接口为 OpenAPI YAML |
+| `menuCurrentPostman` | true | 导出当前接口为 Postman Collection |
+| `menuCopyCurrentOpenapi` | false | 复制当前接口 OpenAPI JSON |
+| `menuCopyCurrentOpenapiYaml` | false | 复制当前接口 OpenAPI YAML |
+| `menuCopyCurrentPostman` | false | 复制当前接口 Postman Collection |
 | `menuCopyPath` | true | 复制接口路径 |
 | `menuCopyUrl` | true | 复制完整 URL |
 | `menuCopyCurl` | true | 复制 cURL |
@@ -440,6 +448,7 @@ YAPI 页的「设置 YAPI Token」按钮和选择面板底部的输入框都写�
 默认开启的条目在插件尚未激活时也显示（`when` 写成 `!= false`）；默认关闭的条目
 写成 `== true`。只剩一条可见时 IDE 会把子菜单拍平成普通条目；全部关闭时子菜单消失。
 启动时读到的是全局层；项目级覆盖在该窗口 Apply 后通过 `settings-changed` 生效。
+所有 `editor.context` 的 `when` 还要求 `editorLangId == 'java'`，非 Java 文件不显示子菜单。
 
 ### 5.3 错误文案
 
@@ -468,11 +477,18 @@ YAPI 页的「设置 YAPI Token」按钮和选择面板底部的输入框都写�
   - 选择接口导出…
   - 导出当前接口为 Markdown
   - 推送当前接口到 YAPI
+  - 导出当前接口为 OpenAPI JSON / OpenAPI YAML / Postman Collection
   - 复制接口路径 / 复制完整 URL / 复制 cURL
   - 生成当前接口 .http 文件
+- 单接口 OpenAPI/Postman 写 `openapiDir/<Controller>-<方法>.json|yaml`、
+  `postmanDir/<Controller>-<方法>.postman_collection.json`；一个方法有多个路径/动词时写同一个文件。
+- 复制 OpenAPI JSON / YAML / Postman Collection 默认关闭，可在设置页「右键菜单」里打开。
 - 另外 5 条 Controller 级命令（Markdown / YAPI / OpenAPI JSON / OpenAPI YAML / Postman）
-  可在设置页「右键菜单」里打开；改完 Apply 立即生效。
-- 方法级命令用光标行匹配 `ApiDoc.source_file / source_line / source_line_end`；光标不在方法上时提示，不静默导出。
+  也可在设置页「右键菜单」里打开；改完 Apply 立即生效。
+- 所有右键菜单只在 Java 文件显示（`editorLangId == 'java'`）。
+- 方法级命令用光标行匹配 `ApiDoc.source_file / source_line / source_line_end`；相邻方法行区间
+  在边界重叠时取结束行最早的，光标不在方法上时提示，不静默导出。
+- `panelOpenAfterExport` 控制选择面板导出后是否打开最后写入的文件（默认关）。
 - 右键菜单和命令不再使用命令级 `when = "editorFocus"`，避免菜单打开后焦点离开编辑器导致整条命令置灰。
 - 方法级命令需要 `editor.read` capability（读光标位置）；复制功能需要 `clipboard`；完整 URL/cURL/.http 需要服务器地址（留空时自动推断）。
 

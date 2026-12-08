@@ -19,6 +19,42 @@
       "group": "方法级",
       "default": true
     },
+    "menuCurrentOpenapiJson": {
+      "type": "boolean",
+      "title": "导出当前接口为 OpenAPI JSON",
+      "group": "方法级",
+      "default": true
+    },
+    "menuCurrentOpenapiYaml": {
+      "type": "boolean",
+      "title": "导出当前接口为 OpenAPI YAML",
+      "group": "方法级",
+      "default": true
+    },
+    "menuCurrentPostman": {
+      "type": "boolean",
+      "title": "导出当前接口为 Postman Collection",
+      "group": "方法级",
+      "default": true
+    },
+    "menuCopyCurrentOpenapi": {
+      "type": "boolean",
+      "title": "复制当前接口 OpenAPI JSON",
+      "group": "方法级",
+      "default": false
+    },
+    "menuCopyCurrentOpenapiYaml": {
+      "type": "boolean",
+      "title": "复制当前接口 OpenAPI YAML",
+      "group": "方法级",
+      "default": false
+    },
+    "menuCopyCurrentPostman": {
+      "type": "boolean",
+      "title": "复制当前接口 Postman Collection",
+      "group": "方法级",
+      "default": false
+    },
     "menuCopyPath": {
       "type": "boolean",
       "title": "复制接口路径",

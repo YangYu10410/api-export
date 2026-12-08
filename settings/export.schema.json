@@ -39,6 +39,12 @@
       "title": ".http 输出目录",
       "description": "相对项目根目录，默认 http。",
       "default": "http"
+    },
+    "panelOpenAfterExport": {
+      "type": "boolean",
+      "title": "面板导出后打开文件",
+      "description": "选择面板导出 Markdown / OpenAPI / Postman 成功后，打开最后写入的文件。",
+      "default": false
     }
   }
 }

@@ -35,6 +35,36 @@ pub const ITEMS: &[Item] = &[
         default: true,
     },
     Item {
+        setting: "menuCurrentOpenapiJson",
+        context: "menu-current-openapi-json",
+        default: true,
+    },
+    Item {
+        setting: "menuCurrentOpenapiYaml",
+        context: "menu-current-openapi-yaml",
+        default: true,
+    },
+    Item {
+        setting: "menuCurrentPostman",
+        context: "menu-current-postman",
+        default: true,
+    },
+    Item {
+        setting: "menuCopyCurrentOpenapi",
+        context: "menu-copy-current-openapi",
+        default: false,
+    },
+    Item {
+        setting: "menuCopyCurrentOpenapiYaml",
+        context: "menu-copy-current-openapi-yaml",
+        default: false,
+    },
+    Item {
+        setting: "menuCopyCurrentPostman",
+        context: "menu-copy-current-postman",
+        default: false,
+    },
+    Item {
         setting: "menuCopyPath",
         context: "menu-copy-path",
         default: true,
@@ -115,6 +145,6 @@ mod tests {
                 item.context
             );
         }
-        assert_eq!(ITEMS.len(), 12);
+        assert_eq!(ITEMS.len(), 18);
     }
 }

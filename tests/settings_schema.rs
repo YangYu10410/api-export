@@ -62,6 +62,7 @@ fn settings_pages_have_disjoint_keys() {
         "openapiDir",
         "postmanDir",
         "httpDir",
+        "panelOpenAfterExport",
     ]
     .into_iter()
     .map(str::to_string)
@@ -132,7 +133,12 @@ fn editor_context_entries_match_the_menu_settings() {
             .lines()
             .find_map(|line| line.trim().strip_prefix("when = "))
             .unwrap_or_else(|| panic!("editor.context 菜单缺少 when：\n{block}"));
-        whens.push(when.trim_matches('"').to_string());
+        let when = when.trim_matches('"');
+        assert!(
+            when.contains("editorLangId == 'java'"),
+            "editor.context 菜单必须只在 Java 文件显示：{when}"
+        );
+        whens.push(when.to_string());
     }
 
     assert_eq!(

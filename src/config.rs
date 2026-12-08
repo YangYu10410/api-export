@@ -26,6 +26,8 @@ pub struct Config {
     pub switch_notice: bool,
     pub markdown_dir: String,
     pub open_after_export: bool,
+    /// 面板导出成功后是否打开最后写入的文件。
+    pub panel_open_after_export: bool,
     pub max_depth: usize,
     pub controller_annotations: Vec<String>,
     /// 用户配置的类型结构 JSON（`typeShapes` 设置项原文）。
@@ -48,6 +50,7 @@ impl Default for Config {
             switch_notice: true,
             markdown_dir: DEFAULT_MARKDOWN_DIR.to_string(),
             open_after_export: true,
+            panel_open_after_export: false,
             max_depth: DEFAULT_MAX_DEPTH,
             controller_annotations: default_annotations(),
             type_shapes: String::new(),
@@ -79,6 +82,8 @@ impl Config {
                 &host::setting_string("markdownDir").unwrap_or_else(|| default.markdown_dir.clone()),
             ),
             open_after_export: host::setting_bool("markdownOpenAfterExport").unwrap_or(default.open_after_export),
+            panel_open_after_export: host::setting_bool("panelOpenAfterExport")
+                .unwrap_or(default.panel_open_after_export),
             max_depth: host::setting("maxDepth")
                 .and_then(|raw| raw.trim().trim_matches('"').parse::<usize>().ok())
                 .filter(|depth| *depth > 0)

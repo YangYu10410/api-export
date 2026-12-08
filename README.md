@@ -15,11 +15,11 @@
 | `rustc` / `cargo` | 1.100.1（`edition = "2024"`，`wasm32-wasip2` 已安装） |
 | SDK 依赖 | `openidea-plugin` tag `v0.1.57`（`ceb02085`）可拉取、可编译 |
 | `cargo check --all-targets` | 通过，0 warning |
-| `cargo test` | 183 个测试通过，0 失败，0 忽略 |
-| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 765,331 字节（0.9.0 本地测试包，未上架） |
-| 装进 OpenIDEA 实测 | 已验证：右键命令、OpenAPI、Postman、复制、`.http`、服务器端口推断（0.9.0 面板与右键菜单配置待手测） |
+| `cargo test` | 192 个测试通过，0 失败，0 忽略 |
+| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 769,944 字节（0.9.2 本地测试包，未上架） |
+| 装进 OpenIDEA 实测 | 已验证：右键命令、OpenAPI、Postman、复制、`.http`、服务器端口推断（0.9.0/0.9.1/0.9.2 面板与右键菜单配置待手测） |
 
-0.6.0 起支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类级与方法级动词并集、`/**` 和 `{*path}` 的常见路径合并；解析失败会记 warning 并跳过该接口。0.7.0 起支持接口/父类方法映射继承：无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。0.7.1 起支持自定义组合注解（同文件/跨文件）、使用处参数覆盖，以及指向 `@RequestMapping` 的 `@AliasFor`。0.8.0 起支持 OpenAPI 3 JSON/YAML、Postman Collection、右键方法级 Markdown/YAPI、复制路径/URL/cURL 和生成 `.http`。0.8.1 起插件 id 改为 `yangyu.api-export`，发布签名包上架 OpenIDEA 社区市场（无功能改动）。0.8.2 起修复泛型实参跨作用域解析，并去掉 Markdown 文件名末尾句末标点。0.9.0 起选择面板可直接导出 OpenAPI JSON/YAML 与 Postman（只导勾选接口），编辑器右键菜单 12 条命令可在设置页「右键菜单」里开关。
+0.6.0 起支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类级与方法级动词并集、`/**` 和 `{*path}` 的常见路径合并；解析失败会记 warning 并跳过该接口。0.7.0 起支持接口/父类方法映射继承：无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。0.7.1 起支持自定义组合注解（同文件/跨文件）、使用处参数覆盖，以及指向 `@RequestMapping` 的 `@AliasFor`。0.8.0 起支持 OpenAPI 3 JSON/YAML、Postman Collection、右键方法级 Markdown/YAPI、复制路径/URL/cURL 和生成 `.http`。0.8.1 起插件 id 改为 `yangyu.api-export`，发布签名包上架 OpenIDEA 社区市场（无功能改动）。0.8.2 起修复泛型实参跨作用域解析，并去掉 Markdown 文件名末尾句末标点。0.9.0 起选择面板可直接导出 OpenAPI JSON/YAML 与 Postman（只导勾选接口），编辑器右键菜单可在设置页「右键菜单」里开关。0.9.1 起右键菜单新增单接口 OpenAPI/Postman 导出与复制，面板可配置导出后打开文件，菜单只在 Java 文件显示。0.9.2 补上「复制当前接口 OpenAPI YAML」。
 
 首次编译的真实问题只有 4 处（生命周期标注、临时值借用、路径拼接、Javadoc 被跳过），与最初预判的
 "SDK 签名对不上"无关：`Project` / `host` / `Task` / `HttpRequest` / `Error` 的用法与 v0.1.57 完全一致。
@@ -86,6 +86,9 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 | 导出当前 Controller 为 Markdown | `Ctrl+Alt+M` / Tools | 默认写到 `docs/<类注释或类名>.md`，会弹输入框让你改路径 |
 | 导出当前接口为 Markdown | 编辑器右键 `API Export` | 光标所在方法的接口，写到 `markdownDir/<Controller>-<接口>.md` |
 | 推送当前接口到 YAPI | 编辑器右键 `API Export` | 只推送光标所在方法 |
+| 导出当前接口为 OpenAPI JSON / YAML | 编辑器右键 `API Export` | 光标所在方法；写到 `openapiDir/<Controller>-<接口>.json|yaml` |
+| 导出当前接口为 Postman Collection | 编辑器右键 `API Export` | 光标所在方法；写到 `postmanDir/<Controller>-<接口>.postman_collection.json` |
+| 复制当前接口 OpenAPI JSON / YAML / Postman Collection | 编辑器右键 `API Export`（默认关） | 复制光标所在方法的定义到剪贴板 |
 | 推送当前 Controller 到 YAPI | `Ctrl+Alt+Y` / Tools | 分类按 Controller 类名自动创建 |
 | 导出全部 Controller 为 Markdown / YAPI | 项目视图右键 / Tools | 每个 Controller 一个文件 |
 | 导出 OpenAPI JSON / YAML | Tools 菜单 | 当前 Controller 或全部；写到 `openapiDir` |
@@ -98,9 +101,9 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 
 设置页按功能拆成 **常规 / 导出 / 右键菜单 / 类型结构 / YAPI / Markdown** 六页。
 
-「右键菜单」页用 12 个开关控制编辑器右键 `API Export` 子菜单里显示哪些命令：方法级的 7 条默认开启，Controller 级的 5 条（Markdown / YAPI / OpenAPI JSON / OpenAPI YAML / Postman）默认关闭。改完点 Apply 立即生效；项目级覆盖在 Apply 后按窗口生效。
+「右键菜单」页用 18 个开关控制编辑器右键 `API Export` 子菜单里显示哪些命令：方法级的 10 条默认开启（含单接口 OpenAPI/Postman 导出），3 条复制 OpenAPI JSON/YAML/Postman 默认关闭，Controller 级的 5 条默认关闭。菜单只在 Java 文件显示。改完点 Apply 立即生效；项目级覆盖在 Apply 后按窗口生效。
 
-`导出` 页填 `serverBaseUrl`（留空时自动用 `http://localhost:<项目 application.* 里的 server.port>`，找不到端口就用 8080）、`contextPath`（如 `/api`）、OpenAPI 标题/版本和三个输出目录。完整 URL、cURL、`.http` 和 OpenAPI servers 都用它；只复制接口路径不需要。手动填了 `serverBaseUrl` 就完全按配置来。
+`导出` 页填 `serverBaseUrl`（留空时自动用 `http://localhost:<项目 application.* 里的 server.port>`，找不到端口就用 8080）、`contextPath`（如 `/api`）、OpenAPI 标题/版本和三个输出目录；`panelOpenAfterExport` 控制面板导出后是否打开最后写入的文件（默认关）。完整 URL、cURL、`.http` 和 OpenAPI servers 都用它；只复制接口路径不需要。手动填了 `serverBaseUrl` 就完全按配置来。
 
 1. `Settings › Plugins › API Export › YAPI` 填 **YAPI 服务器地址**（如 `http://yapi.example.com`），点 Apply。
    ⚠️ 地址填成 `http://` 时，IDE 会单独申请「允许明文 HTTP」权限；填 `https://` 则用另一条权限。这是 IDE 的安全模型，两条都已在 `plugin.toml` 里声明为可选能力。

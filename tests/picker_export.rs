@@ -78,6 +78,28 @@ fn openapi_yaml_contains_only_picked_interfaces() {
 }
 
 #[test]
+fn panel_keeps_the_editor_when_open_after_export_is_off() {
+    let (mock, mut plugin) = setup();
+    export(&mut plugin, &mock, "openapi-json", "[0]");
+
+    let path = mock.invocation().editor().unwrap().path();
+    assert!(path.ends_with("Ctl.java"), "默认不应打开导出文件：{path}");
+}
+
+#[test]
+fn panel_opens_the_last_file_when_enabled() {
+    let (mock, mut plugin) = setup();
+    mock.set_setting("panelOpenAfterExport", "true");
+    export(&mut plugin, &mock, "openapi-json", "[0]");
+
+    let path = mock.invocation().editor().unwrap().path();
+    assert!(
+        path.ends_with("openapi/Ctl.json"),
+        "应打开最后写入的文件：{path}"
+    );
+}
+
+#[test]
 fn openapi_infers_the_port_from_the_picker_file_module() {
     let mock = MockHost::install().with_capabilities(&[
         "project.read",

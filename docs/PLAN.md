@@ -7,9 +7,11 @@
 ## 0. 当前状态（2026-12）
 
 - **已验证：编译、测试、wasm 打包全部通过。** 环境 rustc/cargo 1.100.1；SDK `openidea-plugin` tag `v0.1.57`（`ceb02085`）。
-- `cargo check --all-targets` 0 warning；`cargo test` **183 passed / 0 failed / 0 ignored**；
-  `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（765,331 字节，组件头 `0d 00 01 00`）。
-- 0.9.0：选择面板新增 OpenAPI JSON/YAML 与 Postman（只导勾选接口，按 Controller 分文件）；编辑器右键菜单 12 条命令可在设置页「右键菜单」里开关，Apply 即时生效。
+- `cargo check --all-targets` 0 warning；`cargo test` **192 passed / 0 failed / 0 ignored**；
+  `cargo build --release --target wasm32-wasip2` 产出 `dist/plugin.wasm`（769,944 字节，组件头 `0d 00 01 00`）。
+- 0.9.2：右键菜单补上「复制当前接口 OpenAPI YAML」。
+- 0.9.1：右键菜单新增单接口 OpenAPI/Postman 导出与复制；面板可配置导出后打开文件；菜单只在 Java 文件显示；修复相邻方法行区间重叠导致光标命中两个方法。
+- 0.9.0：选择面板新增 OpenAPI JSON/YAML 与 Postman（只导勾选接口，按 Controller 分文件）；编辑器右键菜单可在设置页「右键菜单」里开关，Apply 即时生效。
 - 0.8.0：OpenAPI 3 JSON/YAML、Postman Collection v2.1、右键方法级 Markdown/YAPI、复制路径/URL/cURL、生成 `.http`；服务器地址留空时按项目 `application.*` 的 `server.port` 推断。
 - 0.8.2：修复泛型实参按书写作用域解析，避免包装类同包同名类劫持；完整名不再回退简单名；Markdown 文件名去掉末尾句末标点。
 - 0.8.1：插件 id 改为 `yangyu.api-export`，发布签名包上架 OpenIDEA 社区市场（无功能改动）。
@@ -18,7 +20,7 @@
 - 0.6.0：支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类/方法动词去重并集、Spring PathPattern 常见路径合并；解析失败记 warning 并跳过。
 - 0.4.1：第三方分页容器改为约定形态（Spring Data `Page` / `Slice`、MyBatis-Plus `IPage` / `Page`）；新增「类型结构」`typeShapes` 配置，可补外部/父类/请求参数的字段；修复 YAPI 分类列表为空导致重复创建同名分类；设置页拆分为常规 / 类型结构 / YAPI / Markdown。
 - **已验证**：装进 OpenIDEA，实测右键命令、OpenAPI/Postman、复制路径/URL/cURL、`.http` 和服务器端口推断。
-- **未验证**：与 IDEA + easy-yapi 的逐项输出对比、200 文件解析基准、0.9.0 面板与右键菜单配置的 IDE 实装。
+- **未验证**：与 IDEA + easy-yapi 的逐项输出对比、200 文件解析基准、0.9.0/0.9.1/0.9.2 面板与右键菜单配置的 IDE 实装。
 
 ### 首次编译实际遇到的问题（已修，留档）
 

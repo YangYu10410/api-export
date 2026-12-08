@@ -128,6 +128,12 @@ impl Plugin for ApiExport {
             "export-markdown-all" => export_markdown(ctx, Scope::Project),
             "export-current-markdown" => export_current_markdown(ctx),
             "export-current-yapi" => export_current_yapi(ctx),
+            "export-current-openapi" => export_current_file(ctx, CurrentFileKind::OpenApiJson),
+            "export-current-openapi-yaml" => export_current_file(ctx, CurrentFileKind::OpenApiYaml),
+            "export-current-postman" => export_current_file(ctx, CurrentFileKind::Postman),
+            "copy-current-openapi" => copy_current_definition(ctx, CurrentCopyKind::OpenApiJson),
+            "copy-current-openapi-yaml" => copy_current_definition(ctx, CurrentCopyKind::OpenApiYaml),
+            "copy-current-postman" => copy_current_definition(ctx, CurrentCopyKind::Postman),
             "copy-api-path" => copy_at_caret(ctx, CopyKind::Path),
             "copy-api-url" => copy_at_caret(ctx, CopyKind::Url),
             "copy-api-curl" => copy_at_caret(ctx, CopyKind::Curl),
@@ -450,6 +456,7 @@ impl ApiExport {
         let mut written = 0usize;
         let mut write_failed = 0usize;
         let mut endpoints = 0usize;
+        let mut last_target = String::new();
 
         if target == "markdown" {
             for (controller, desc, docs) in &analysis.groups {
@@ -457,6 +464,7 @@ impl ApiExport {
                 match write_group(&analysis, &root, labels, controller, desc, docs) {
                     Ok(relative) => {
                         written += 1;
+                        last_target = config::project_path(&root, &relative);
                         log_line(&format!("✓ {relative}（{} 个接口）", docs.len()));
                     }
                     Err(error) => {
@@ -516,6 +524,7 @@ impl ApiExport {
                 match analysis.project.write_file(&target_path, &content) {
                     Ok(()) => {
                         written += 1;
+                        last_target = target_path.clone();
                         log_line(&format!("✓ {relative}（{} 个接口）", docs.len()));
                     }
                     Err(error) => {
@@ -533,9 +542,13 @@ impl ApiExport {
             task.report(total, Some(total), None);
         }
 
+        if analysis.config.panel_open_after_export && !last_target.is_empty() {
+            let _ = host::open_editor(&last_target, None);
+        }
+
         let mut parts: Vec<String> = Vec::new();
         if written > 0 {
-            parts.push(format!("写入 {written} 个文件（{endpoints} 个接口）"));
+            parts.push(format!("已导出 {written} 个文件（{endpoints} 个接口）"));
         }
         if write_failed > 0 {
             parts.push(format!("{write_failed} 个文件写入失败"));
@@ -787,9 +800,15 @@ fn filter_groups_to_caret(groups: Vec<Group>, file: &str, line: usize) -> Vec<Gr
                     && line <= doc.source_line_end
             })
             .collect();
-        if !kept.is_empty() {
-            out.push((controller, desc, kept));
+        if kept.is_empty() {
+            continue;
         }
+        // 相邻方法的行区间会在边界重叠：下一个方法的 line_start 从前一个方法
+        // 结束行算起。同一行命中多个方法时取结束行最早的，避免单行方法把下一个
+        // 方法也带进来。
+        let end = kept.iter().map(|doc| doc.source_line_end).min().unwrap_or(0);
+        let kept: Vec<ApiDoc> = kept.into_iter().filter(|doc| doc.source_line_end == end).collect();
+        out.push((controller, desc, kept));
     }
     out
 }
@@ -882,14 +901,8 @@ fn export_current_markdown(ctx: &Invocation) -> Result<Option<String>, Error> {
     Ok(Some(body))
 }
 
-fn write_method_group(
-    analysis: &Analysis,
-    root: &str,
-    labels: &labels::Labels,
-    controller: &str,
-    desc: &str,
-    docs: &[ApiDoc],
-) -> Result<String, Error> {
+/// 方法级导出的文件名：Controller 与接口各取一段，和 Markdown/.http 保持一致。
+fn method_stems(desc: &str, controller: &str, docs: &[ApiDoc]) -> (String, String) {
     let controller_stem = markdown::file_stem(desc, controller);
     let method_label = docs
         .first()
@@ -901,7 +914,18 @@ fn write_method_group(
             }
         })
         .unwrap_or_else(|| "method".to_string());
-    let method_stem = markdown::file_stem(&method_label, controller);
+    (controller_stem, markdown::file_stem(&method_label, controller))
+}
+
+fn write_method_group(
+    analysis: &Analysis,
+    root: &str,
+    labels: &labels::Labels,
+    controller: &str,
+    desc: &str,
+    docs: &[ApiDoc],
+) -> Result<String, Error> {
+    let (controller_stem, method_stem) = method_stems(desc, controller, docs);
     let relative = format!(
         "{}/{}-{}.md",
         analysis.config.markdown_dir, controller_stem, method_stem
@@ -927,18 +951,7 @@ fn generate_http(ctx: &Invocation) -> Result<Option<String>, Error> {
         return method_missing();
     };
     let root = analysis.project.root()?;
-    let controller_stem = markdown::file_stem(desc, controller);
-    let method_label = docs
-        .first()
-        .map(|doc| {
-            if doc.name.trim().is_empty() {
-                format!("{}_{}", doc.method.as_str(), doc.path)
-            } else {
-                doc.name.trim().to_string()
-            }
-        })
-        .unwrap_or_else(|| "method".to_string());
-    let method_stem = markdown::file_stem(&method_label, controller);
+    let (controller_stem, method_stem) = method_stems(desc, controller, docs);
     let relative = format!("{}/{}-{}.http", analysis.config.http_dir, controller_stem, method_stem);
     let target = config::project_path(&root, &relative);
     let content = http::http_file(docs, &analysis.config);
@@ -971,6 +984,100 @@ fn export_current_yapi(ctx: &Invocation) -> Result<Option<String>, Error> {
     let total = analysis.groups.len() as u32;
     let outcome = push_groups(&analysis, &token, &analysis.groups, &task, total)?;
     finish_push(total, outcome, &task)
+}
+
+#[derive(Clone, Copy)]
+enum CurrentFileKind {
+    OpenApiJson,
+    OpenApiYaml,
+    Postman,
+}
+
+/// 导出光标所在方法为单个 OpenAPI / Postman 文件。
+fn export_current_file(ctx: &Invocation, kind: CurrentFileKind) -> Result<Option<String>, Error> {
+    let config = config_with_server(ctx);
+    let task_title = match kind {
+        CurrentFileKind::OpenApiJson | CurrentFileKind::OpenApiYaml => "API Export: 导出当前接口 OpenAPI",
+        CurrentFileKind::Postman => "API Export: 导出当前接口 Postman",
+    };
+    let task = host::begin_task(task_title, true);
+    let Some(analysis) = analyze_caret(ctx, config, &task)? else {
+        return method_missing();
+    };
+    if analysis.groups.is_empty() {
+        return method_missing();
+    }
+    let root = analysis.project.root()?;
+    let mut written = 0usize;
+    let mut endpoints = 0usize;
+    let mut last_target = String::new();
+    for group in &analysis.groups {
+        let (controller, desc, docs) = group;
+        let (controller_stem, method_stem) = method_stems(desc, controller, docs);
+        let (relative, content) = match kind {
+            CurrentFileKind::OpenApiJson => (
+                format!("{}/{}-{}.json", analysis.config.openapi_dir, controller_stem, method_stem),
+                openapi::to_json_pretty(std::slice::from_ref(group), &analysis.config),
+            ),
+            CurrentFileKind::OpenApiYaml => (
+                format!("{}/{}-{}.yaml", analysis.config.openapi_dir, controller_stem, method_stem),
+                openapi::to_yaml(std::slice::from_ref(group), &analysis.config),
+            ),
+            CurrentFileKind::Postman => (
+                format!(
+                    "{}/{}-{}.postman_collection.json",
+                    analysis.config.postman_dir, controller_stem, method_stem
+                ),
+                postman::to_json_pretty(std::slice::from_ref(group), &analysis.config),
+            ),
+        };
+        let target = config::project_path(&root, &relative);
+        analysis.project.write_file(&target, &content).map_err(|error| {
+            Error::Failed(format!("无法写入 {target}（文件可能已打开且有未保存修改）：{error}"))
+        })?;
+        last_target = target;
+        written += 1;
+        endpoints += docs.len();
+        log_line(&format!("✓ {relative}（{} 个接口）", docs.len()));
+    }
+    let body = format!("已导出 {endpoints} 个接口到 {written} 个文件。");
+    announce_file(NotificationLevel::Info, &body, &last_target);
+    if analysis.config.open_after_export {
+        let _ = host::open_editor(&last_target, None);
+    }
+    Ok(Some(body))
+}
+
+#[derive(Clone, Copy)]
+enum CurrentCopyKind {
+    OpenApiJson,
+    OpenApiYaml,
+    Postman,
+}
+
+/// 复制光标所在方法的 OpenAPI / Postman 定义到剪贴板。
+fn copy_current_definition(ctx: &Invocation, kind: CurrentCopyKind) -> Result<Option<String>, Error> {
+    let config = config_with_server(ctx);
+    let task = host::begin_task("API Export: 复制接口定义", true);
+    let Some(analysis) = analyze_caret(ctx, config, &task)? else {
+        return method_missing();
+    };
+    if analysis.groups.is_empty() {
+        return method_missing();
+    }
+    let text = match kind {
+        CurrentCopyKind::OpenApiJson => openapi::to_json_pretty(&analysis.groups, &analysis.config),
+        CurrentCopyKind::OpenApiYaml => openapi::to_yaml(&analysis.groups, &analysis.config),
+        CurrentCopyKind::Postman => postman::to_json_pretty(&analysis.groups, &analysis.config),
+    };
+    host::copy_to_clipboard(&text)?;
+    let message = match kind {
+        CurrentCopyKind::OpenApiJson => "已复制当前接口的 OpenAPI JSON。",
+        CurrentCopyKind::OpenApiYaml => "已复制当前接口的 OpenAPI YAML。",
+        CurrentCopyKind::Postman => "已复制当前接口的 Postman Collection。",
+    };
+    host::notify(NotificationLevel::Info, "API Export", message);
+    Ok(Some(message.to_string()))
 }
 
 fn push_yapi(ctx: &Invocation, scope: Scope) -> Result<Option<String>, Error> {
@@ -1738,6 +1845,32 @@ mod tests {
         assert_eq!(kept[0].2.len(), 1);
         assert_eq!(kept[0].2[0].source_line, 5);
         assert!(filter_groups_to_caret(groups, "D:/p/Ctl.java", 20).is_empty());
+    }
+
+    #[test]
+    fn overlapping_method_ranges_pick_the_earlier_method() {
+        let groups = vec![(
+            "Ctl".to_string(),
+            String::new(),
+            vec![
+                ApiDoc {
+                    source_file: "D:/p/Ctl.java".to_string(),
+                    source_line: 11,
+                    source_line_end: 13,
+                    ..ApiDoc::default()
+                },
+                ApiDoc {
+                    source_file: "D:/p/Ctl.java".to_string(),
+                    source_line: 13,
+                    source_line_end: 16,
+                    ..ApiDoc::default()
+                },
+            ],
+        )];
+        let kept = filter_groups_to_caret(groups, "D:/p/Ctl.java", 13);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].2.len(), 1);
+        assert_eq!(kept[0].2[0].source_line, 11);
     }
 
     #[test]

@@ -8,7 +8,8 @@
     },
     "markdownOpenAfterExport": {
       "type": "boolean",
-      "title": "导出后打开 Markdown",
+      "title": "导出后打开文件",
+      "description": "Markdown / OpenAPI / Postman 导出成功后自动打开生成的文件。",
       "default": true
     }
   }

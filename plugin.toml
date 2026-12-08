@@ -1,13 +1,13 @@
 # OpenIDEA 插件清单。字段含义见 openidea/plugins/README.md §2。
 id = "yangyu.api-export"
 name = "API Export"
-version = "0.9.0"
+version = "0.9.2"
 description = "把 Spring MVC Controller 导出成 Markdown、OpenAPI、Postman，推送到 YAPI；可按接口多选。"
 # publisher：yangyu；插件 id 的前缀就是 publisher。
 authors = ["YangYu <yangyu10410@163.com>"]
 # 仓库地址：https://github.com/YangYu10410/api-export
 license = "Apache-2.0"
-change-notes = "0.9.0 — 选择面板新增 OpenAPI JSON/YAML 与 Postman（只导勾选接口）；编辑器右键菜单 12 条命令可在设置页「右键菜单」里开关，Apply 即时生效。"
+change-notes = "0.9.2 — 右键菜单补上「复制当前接口 OpenAPI YAML」。"
 categories = ["tools"]
 icon = "icon.svg"
 # 组件按 SDK v0.1.57 构建，链接的是 openidea:plugin@1.20.0，
@@ -64,6 +64,36 @@ category = "API Export"
 [[contributes.commands]]
 id = "export-current-yapi"
 title = "API Export: 推送当前接口到 YAPI"
+category = "API Export"
+
+[[contributes.commands]]
+id = "export-current-openapi"
+title = "API Export: 导出当前接口为 OpenAPI JSON"
+category = "API Export"
+
+[[contributes.commands]]
+id = "export-current-openapi-yaml"
+title = "API Export: 导出当前接口为 OpenAPI YAML"
+category = "API Export"
+
+[[contributes.commands]]
+id = "export-current-postman"
+title = "API Export: 导出当前接口为 Postman Collection"
+category = "API Export"
+
+[[contributes.commands]]
+id = "copy-current-openapi"
+title = "API Export: 复制当前接口 OpenAPI JSON"
+category = "API Export"
+
+[[contributes.commands]]
+id = "copy-current-openapi-yaml"
+title = "API Export: 复制当前接口 OpenAPI YAML"
+category = "API Export"
+
+[[contributes.commands]]
+id = "copy-current-postman"
+title = "API Export: 复制当前接口 Postman Collection"
 category = "API Export"
 
 [[contributes.commands]]
@@ -137,73 +167,109 @@ category = "API Export"
 menu = "editor.context"
 command = "export-selected"
 submenu = "API Export"
-when = "plugin.yangyu.api-export.menu-export-selected != false"
+when = "plugin.yangyu.api-export.menu-export-selected != false && editorLangId == 'java'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-current-markdown"
 submenu = "API Export"
-when = "plugin.yangyu.api-export.menu-current-markdown != false"
+when = "plugin.yangyu.api-export.menu-current-markdown != false && editorLangId == 'java'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-current-yapi"
 submenu = "API Export"
-when = "plugin.yangyu.api-export.menu-current-yapi != false"
+when = "plugin.yangyu.api-export.menu-current-yapi != false && editorLangId == 'java'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-current-openapi"
+submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-current-openapi-json != false && editorLangId == 'java'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-current-openapi-yaml"
+submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-current-openapi-yaml != false && editorLangId == 'java'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-current-postman"
+submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-current-postman != false && editorLangId == 'java'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-current-openapi"
+submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-copy-current-openapi == true && editorLangId == 'java'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-current-openapi-yaml"
+submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-copy-current-openapi-yaml == true && editorLangId == 'java'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-current-postman"
+submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-copy-current-postman == true && editorLangId == 'java'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-api-path"
 submenu = "API Export"
-when = "plugin.yangyu.api-export.menu-copy-path != false"
+when = "plugin.yangyu.api-export.menu-copy-path != false && editorLangId == 'java'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-api-url"
 submenu = "API Export"
-when = "plugin.yangyu.api-export.menu-copy-url != false"
+when = "plugin.yangyu.api-export.menu-copy-url != false && editorLangId == 'java'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-api-curl"
 submenu = "API Export"
-when = "plugin.yangyu.api-export.menu-copy-curl != false"
+when = "plugin.yangyu.api-export.menu-copy-curl != false && editorLangId == 'java'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "generate-http"
 submenu = "API Export"
-when = "plugin.yangyu.api-export.menu-generate-http != false"
+when = "plugin.yangyu.api-export.menu-generate-http != false && editorLangId == 'java'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-markdown"
 submenu = "API Export"
-when = "plugin.yangyu.api-export.menu-controller-markdown == true"
+when = "plugin.yangyu.api-export.menu-controller-markdown == true && editorLangId == 'java'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-yapi"
 submenu = "API Export"
-when = "plugin.yangyu.api-export.menu-controller-yapi == true"
+when = "plugin.yangyu.api-export.menu-controller-yapi == true && editorLangId == 'java'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-openapi"
 submenu = "API Export"
-when = "plugin.yangyu.api-export.menu-openapi-json == true"
+when = "plugin.yangyu.api-export.menu-openapi-json == true && editorLangId == 'java'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-openapi-yaml"
 submenu = "API Export"
-when = "plugin.yangyu.api-export.menu-openapi-yaml == true"
+when = "plugin.yangyu.api-export.menu-openapi-yaml == true && editorLangId == 'java'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-postman"
 submenu = "API Export"
-when = "plugin.yangyu.api-export.menu-postman == true"
+when = "plugin.yangyu.api-export.menu-postman == true && editorLangId == 'java'"
 
 [[contributes.menus]]
 menu = "projectView.context"
