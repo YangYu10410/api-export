@@ -1,28 +1,31 @@
 # OpenIDEA 插件清单。字段含义见 openidea/plugins/README.md §2。
 id = "yangyu.api-export"
 name = "API Export"
-version = "0.8.2"
+version = "0.9.0"
 description = "把 Spring MVC Controller 导出成 Markdown、OpenAPI、Postman，推送到 YAPI；可按接口多选。"
 # publisher：yangyu；插件 id 的前缀就是 publisher。
 authors = ["YangYu <yangyu10410@163.com>"]
 # 仓库地址：https://github.com/YangYu10410/api-export
 license = "Apache-2.0"
-change-notes = "0.8.2 — 修复泛型实参按书写作用域解析，避免包装类同包同名类劫持；完整名不再回退简单名；Markdown 文件名去掉末尾句末标点。"
+change-notes = "0.9.0 — 选择面板新增 OpenAPI JSON/YAML 与 Postman（只导勾选接口）；编辑器右键菜单 12 条命令可在设置页「右键菜单」里开关，Apply 即时生效。"
 categories = ["tools"]
 icon = "icon.svg"
 # 组件按 SDK v0.1.57 构建，链接的是 openidea:plugin@1.20.0，
 # 所以要求 API 1.20（对应 OpenIDEA 0.1.57+）。写低了 IDE 会链接失败。
 engines.openidea = "^1.20"
 wasm = "dist/plugin.wasm"
+# 右键菜单靠 when + host::set_context 动态显隐：启动后把设置写进上下文，
+# 设置页 Apply 后由 settings-changed 事件立即刷新。
+activation = ["on-startup-finished", "on-event:settings-changed"]
 # 命令在 Search Everywhere › Actions 里立即可见；每个命令本身就隐含
-# on-command:<id> 激活，不需要也没有通配写法，故不声明 activation。
+# on-command:<id> 激活。
 
 [capabilities]
 # project.read  : 读项目里的 .java
 # project.write : 把 Markdown 写进项目（高风险，IDE 会给"等同于运行代码"的提示）
 # storage       : 存 YAPI Token
 # editor.read   : 读光标位置，右键命令靠它判断作用在哪个方法上
-required = ["project.read", "project.write", "storage", "clipboard", "editor.read"]
+required = ["project.read", "project.write", "storage", "clipboard", "editor.read", "events"]
 # 两条网络权限都声明为可选：用户只导出 Markdown 时不必授予；
 # 填 https 的服务器用第一条，填 http 的用第二条，Apply 设置时逐条授权。
 optional = ["net:setting:yapiServer", "net.http:setting:yapiServer"]
@@ -134,36 +137,73 @@ category = "API Export"
 menu = "editor.context"
 command = "export-selected"
 submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-export-selected != false"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-current-markdown"
 submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-current-markdown != false"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-current-yapi"
 submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-current-yapi != false"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-api-path"
 submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-copy-path != false"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-api-url"
 submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-copy-url != false"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-api-curl"
 submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-copy-curl != false"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "generate-http"
 submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-generate-http != false"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-markdown"
+submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-controller-markdown == true"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-yapi"
+submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-controller-yapi == true"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-openapi"
+submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-openapi-json == true"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-openapi-yaml"
+submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-openapi-yaml == true"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-postman"
+submenu = "API Export"
+when = "plugin.yangyu.api-export.menu-postman == true"
 
 [[contributes.menus]]
 menu = "projectView.context"
@@ -247,6 +287,11 @@ schema = "settings/general.schema.json"
 id = "export"
 title = "导出"
 schema = "settings/export.schema.json"
+
+[[contributes.settings.pages]]
+id = "context-menu"
+title = "右键菜单"
+schema = "settings/context-menu.schema.json"
 
 [[contributes.settings.pages]]
 id = "type-shapes"

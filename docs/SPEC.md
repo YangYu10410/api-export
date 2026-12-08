@@ -395,20 +395,51 @@
 
 Token 不在设置里（避免明文进 IDE 设置文件），存在插件 storage `yapiToken`；
 YAPI 页的「设置 YAPI Token」按钮和选择面板底部的输入框都写同一个 key。
-设置页拆分为常规 / 类型结构 / YAPI / Markdown 四页。
+设置页拆分为常规 / 导出 / 右键菜单 / 类型结构 / YAPI / Markdown 六页。
 
 ### 5.2.1 选择面板（`[[contributes.views]]` id = `picker`）
 
-- body 是 `Body::Html`，在 IDE 的沙箱 iframe 里渲染。顶部筛选、复选列表、三个导出按钮、
+- body 是 `Body::Html`，在 IDE 的沙箱 iframe 里渲染。顶部筛选、复选列表、五个导出按钮、
   Token 输入框都在这一页里；勾选状态只存在 JS 里，筛选不会丢选择。
 - 筛选框右侧的按钮在「全选 / 全不选」间切换，只作用于当前筛选结果；被筛选隐藏的勾选保持不变。
 - 手动勾选/取消后按钮文案立即同步，避免按钮显示「全不选」但实际会执行全选。
 - 页面 → 插件：`openidea.postMessage(JSON)`，两种消息
-  - `{action:"export", target:"markdown"|"yapi"|"both", picked:[扁平下标]}`
+  - `{action:"export", target:"markdown"|"yapi"|"openapi-json"|"openapi-yaml"|"postman", picked:[扁平下标]}`
   - `{action:"token", value:"…"}`
 - 插件 → 页面：`host::post_view_message(view, {"message":"…"})`，页面显示在状态行。
 - 扁平下标按「分组顺序 × 组内声明顺序」从 0 递增；`picked` 里的下标不存在时忽略。
 - 接口名优先用 `ApiDoc.name`，为空时退化成 `<METHOD> <path>`。
+- OpenAPI / Postman 只导出勾选的接口，按 Controller 分别写
+  `openapiDir/<stem>.json|yaml`、`postmanDir/<stem>.postman_collection.json`；
+  `<stem>` 与单 Controller 导出一致（`markdown::file_stem`）。
+- OpenAPI / Postman 使用与 Tools 命令相同的服务器地址推断（`serverBaseUrl` 留空时
+  `http://localhost:<server.port>`）；面板不自动打开导出文件。
+
+### 5.2.2 右键菜单
+
+「右键菜单」页有 12 个 boolean，控制编辑器右键 `API Export` 子菜单显示哪些命令。
+插件启动（`on-startup-finished`）和设置页 Apply（`settings-changed`）后，用
+`host::set_context` 写成 `plugin.yangyu.api-export.menu-*`；`plugin.toml` 的
+`editor.context` 条目用 `when` 引用这些键。
+
+| key | 默认 | 命令 |
+|---|---|---|
+| `menuExportSelected` | true | 选择接口导出… |
+| `menuCurrentMarkdown` | true | 导出当前接口为 Markdown |
+| `menuCurrentYapi` | true | 推送当前接口到 YAPI |
+| `menuCopyPath` | true | 复制接口路径 |
+| `menuCopyUrl` | true | 复制完整 URL |
+| `menuCopyCurl` | true | 复制 cURL |
+| `menuGenerateHttp` | true | 生成当前接口 .http 文件 |
+| `menuControllerMarkdown` | false | 导出当前 Controller 为 Markdown |
+| `menuControllerYapi` | false | 推送当前 Controller 到 YAPI |
+| `menuOpenapiJson` | false | 导出当前 Controller 为 OpenAPI JSON |
+| `menuOpenapiYaml` | false | 导出当前 Controller 为 OpenAPI YAML |
+| `menuPostman` | false | 导出当前 Controller 为 Postman Collection |
+
+默认开启的条目在插件尚未激活时也显示（`when` 写成 `!= false`）；默认关闭的条目
+写成 `== true`。只剩一条可见时 IDE 会把子菜单拍平成普通条目；全部关闭时子菜单消失。
+启动时读到的是全局层；项目级覆盖在该窗口 Apply 后通过 `settings-changed` 生效。
 
 ### 5.3 错误文案
 
@@ -433,12 +464,14 @@ YAPI 页的「设置 YAPI Token」按钮和选择面板底部的输入框都写�
 - `serverBaseUrl` 留空时：host 固定为 `localhost`，端口从当前 Controller 所属模块的 `src/main/resources/application.{properties,yml,yaml}` 读 `server.port`（找不到用 8080）；手动配置优先。
 - OpenAPI 3 JSON / YAML：当前 Controller 写 `openapiDir/<Controller>.json|yaml`，全部 Controller 写 `openapiDir/openapi.json|yaml`。
 - Postman Collection v2.1：当前 Controller 写 `postmanDir/<Controller>.postman_collection.json`，全部写 `postmanDir/collection.json`。
-- 编辑器右键新增 `API Export` 子菜单：
+- 编辑器右键 `API Export` 子菜单默认显示：
   - 选择接口导出…
   - 导出当前接口为 Markdown
   - 推送当前接口到 YAPI
   - 复制接口路径 / 复制完整 URL / 复制 cURL
   - 生成当前接口 .http 文件
+- 另外 5 条 Controller 级命令（Markdown / YAPI / OpenAPI JSON / OpenAPI YAML / Postman）
+  可在设置页「右键菜单」里打开；改完 Apply 立即生效。
 - 方法级命令用光标行匹配 `ApiDoc.source_file / source_line / source_line_end`；光标不在方法上时提示，不静默导出。
 - 右键菜单和命令不再使用命令级 `when = "editorFocus"`，避免菜单打开后焦点离开编辑器导致整条命令置灰。
 - 方法级命令需要 `editor.read` capability（读光标位置）；复制功能需要 `clipboard`；完整 URL/cURL/.http 需要服务器地址（留空时自动推断）。
@@ -448,7 +481,7 @@ YAPI 页的「设置 YAPI Token」按钮和选择面板底部的输入框都写�
 - Kotlin / Groovy 源码
 - JAX-RS、Feign、Dubbo、gRPC、Actuator、Spring WebFlux 专属注解（`Mono`/`Flux` 仅做拆包）
 - `.easy.api.config`、`easy.api.yml`、Groovy 规则脚本
-- Postman / curl / OpenAPI / HttpClient 通道
+- HttpClient 直接发送（只复制 cURL / 生成 .http 文件）
 - `@RequestMapping(params=...)` 的约束语义（`params` 只当必填 query）
 - `@JsonNaming` / `@JsonView` / `@JsonUnwrapped`
 - 类型推断（`var`、链式调用）

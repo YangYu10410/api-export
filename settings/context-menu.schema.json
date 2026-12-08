@@ -1,0 +1,77 @@
+{
+  "properties": {
+    "menuExportSelected": {
+      "type": "boolean",
+      "title": "选择接口导出…",
+      "description": "在编辑器右键 API Export 子菜单显示。",
+      "group": "方法级",
+      "default": true
+    },
+    "menuCurrentMarkdown": {
+      "type": "boolean",
+      "title": "导出当前接口为 Markdown",
+      "group": "方法级",
+      "default": true
+    },
+    "menuCurrentYapi": {
+      "type": "boolean",
+      "title": "推送当前接口到 YAPI",
+      "group": "方法级",
+      "default": true
+    },
+    "menuCopyPath": {
+      "type": "boolean",
+      "title": "复制接口路径",
+      "group": "方法级",
+      "default": true
+    },
+    "menuCopyUrl": {
+      "type": "boolean",
+      "title": "复制完整 URL",
+      "group": "方法级",
+      "default": true
+    },
+    "menuCopyCurl": {
+      "type": "boolean",
+      "title": "复制 cURL",
+      "group": "方法级",
+      "default": true
+    },
+    "menuGenerateHttp": {
+      "type": "boolean",
+      "title": "生成当前接口 .http 文件",
+      "group": "方法级",
+      "default": true
+    },
+    "menuControllerMarkdown": {
+      "type": "boolean",
+      "title": "导出当前 Controller 为 Markdown",
+      "group": "Controller 级",
+      "default": false
+    },
+    "menuControllerYapi": {
+      "type": "boolean",
+      "title": "推送当前 Controller 到 YAPI",
+      "group": "Controller 级",
+      "default": false
+    },
+    "menuOpenapiJson": {
+      "type": "boolean",
+      "title": "导出当前 Controller 为 OpenAPI JSON",
+      "group": "Controller 级",
+      "default": false
+    },
+    "menuOpenapiYaml": {
+      "type": "boolean",
+      "title": "导出当前 Controller 为 OpenAPI YAML",
+      "group": "Controller 级",
+      "default": false
+    },
+    "menuPostman": {
+      "type": "boolean",
+      "title": "导出当前 Controller 为 Postman Collection",
+      "group": "Controller 级",
+      "default": false
+    }
+  }
+}

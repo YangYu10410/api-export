@@ -15,11 +15,11 @@
 | `rustc` / `cargo` | 1.100.1（`edition = "2024"`，`wasm32-wasip2` 已安装） |
 | SDK 依赖 | `openidea-plugin` tag `v0.1.57`（`ceb02085`）可拉取、可编译 |
 | `cargo check --all-targets` | 通过，0 warning |
-| `cargo test` | 173 个测试通过，0 失败，0 忽略 |
-| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 759,994 字节（v0.8.2） |
-| 装进 OpenIDEA 实测 | 已验证：右键命令、OpenAPI、Postman、复制、`.http`、服务器端口推断 |
+| `cargo test` | 183 个测试通过，0 失败，0 忽略 |
+| `cargo build --release --target wasm32-wasip2` | 通过，`dist/plugin.wasm` = 765,331 字节（0.9.0 本地测试包，未上架） |
+| 装进 OpenIDEA 实测 | 已验证：右键命令、OpenAPI、Postman、复制、`.http`、服务器端口推断（0.9.0 面板与右键菜单配置待手测） |
 
-0.6.0 起支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类级与方法级动词并集、`/**` 和 `{*path}` 的常见路径合并；解析失败会记 warning 并跳过该接口。0.7.0 起支持接口/父类方法映射继承：无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。0.7.1 起支持自定义组合注解（同文件/跨文件）、使用处参数覆盖，以及指向 `@RequestMapping` 的 `@AliasFor`。0.8.0 起支持 OpenAPI 3 JSON/YAML、Postman Collection、右键方法级 Markdown/YAPI、复制路径/URL/cURL 和生成 `.http`。0.8.1 起插件 id 改为 `yangyu.api-export`，发布签名包上架 OpenIDEA 社区市场（无功能改动）。0.8.2 起修复泛型实参跨作用域解析，并去掉 Markdown 文件名末尾句末标点。
+0.6.0 起支持 `static final String` 路径常量（同文件/跨文件/接口/`+` 拼接）、类级与方法级动词并集、`/**` 和 `{*path}` 的常见路径合并；解析失败会记 warning 并跳过该接口。0.7.0 起支持接口/父类方法映射继承：无注解 override 继承祖先映射，自身映射优先，多接口同名映射记 warning。0.7.1 起支持自定义组合注解（同文件/跨文件）、使用处参数覆盖，以及指向 `@RequestMapping` 的 `@AliasFor`。0.8.0 起支持 OpenAPI 3 JSON/YAML、Postman Collection、右键方法级 Markdown/YAPI、复制路径/URL/cURL 和生成 `.http`。0.8.1 起插件 id 改为 `yangyu.api-export`，发布签名包上架 OpenIDEA 社区市场（无功能改动）。0.8.2 起修复泛型实参跨作用域解析，并去掉 Markdown 文件名末尾句末标点。0.9.0 起选择面板可直接导出 OpenAPI JSON/YAML 与 Postman（只导勾选接口），编辑器右键菜单 12 条命令可在设置页「右键菜单」里开关。
 
 首次编译的真实问题只有 4 处（生命周期标注、临时值借用、路径拼接、Javadoc 被跳过），与最初预判的
 "SDK 签名对不上"无关：`Project` / `host` / `Task` / `HttpRequest` / `Error` 的用法与 v0.1.57 完全一致。
@@ -82,7 +82,7 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 
 | 命令（Search Everywhere 搜 `API Export`） | 入口 | 说明 |
 |---|---|---|
-| 选择接口导出… | 编辑器右键 `API Export` / Tools / `Ctrl+Alt+E` | 把当前文件的接口载入右侧「API Export」面板：可筛选、多选，再点 Markdown / YAPI / 两者 |
+| 选择接口导出… | 编辑器右键 `API Export` / Tools / `Ctrl+Alt+E` | 把当前文件的接口载入右侧「API Export」面板：可筛选、多选，再导出 Markdown / YAPI / OpenAPI JSON / OpenAPI YAML / Postman（只导勾选的接口） |
 | 导出当前 Controller 为 Markdown | `Ctrl+Alt+M` / Tools | 默认写到 `docs/<类注释或类名>.md`，会弹输入框让你改路径 |
 | 导出当前接口为 Markdown | 编辑器右键 `API Export` | 光标所在方法的接口，写到 `markdownDir/<Controller>-<接口>.md` |
 | 推送当前接口到 YAPI | 编辑器右键 `API Export` | 只推送光标所在方法 |
@@ -96,7 +96,9 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 
 ### 首次配置
 
-设置页按功能拆成 **常规 / 导出 / 类型结构 / YAPI / Markdown** 五页。
+设置页按功能拆成 **常规 / 导出 / 右键菜单 / 类型结构 / YAPI / Markdown** 六页。
+
+「右键菜单」页用 12 个开关控制编辑器右键 `API Export` 子菜单里显示哪些命令：方法级的 7 条默认开启，Controller 级的 5 条（Markdown / YAPI / OpenAPI JSON / OpenAPI YAML / Postman）默认关闭。改完点 Apply 立即生效；项目级覆盖在 Apply 后按窗口生效。
 
 `导出` 页填 `serverBaseUrl`（留空时自动用 `http://localhost:<项目 application.* 里的 server.port>`，找不到端口就用 8080）、`contextPath`（如 `/api`）、OpenAPI 标题/版本和三个输出目录。完整 URL、cURL、`.http` 和 OpenAPI servers 都用它；只复制接口路径不需要。手动填了 `serverBaseUrl` 就完全按配置来。
 
@@ -104,8 +106,7 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
    ⚠️ 地址填成 `http://` 时，IDE 会单独申请「允许明文 HTTP」权限；填 `https://` 则用另一条权限。这是 IDE 的安全模型，两条都已在 `plugin.toml` 里声明为可选能力。
 2. 点 `YAPI` 页里的 **「设置 YAPI Token」** 按钮（或执行同名命令），粘贴项目私有 token（YAPI 项目页 › 设置 › token）。
    Token 没设置时，推送/选择导出到 YAPI 会**当场弹输入框**要一个，回车即保存，不用先跑去设置页。
-3. `Ctrl+Alt+E` 会把当前文件的接口载入右侧「API Export」面板：顶部筛选、列表多选、底部还有 Token 输入框
-   （没配 Token 时直接在那儿填，点「保存 Token」即可）。面板是 IDE 自己的工具窗口，可以拖动/缩放。
+3. `Ctrl+Alt+E` 会把当前文件的接口载入右侧「API Export」面板：顶部筛选、列表多选，底部除了 Markdown / YAPI，还可以把勾选的接口导出成 OpenAPI JSON / YAML 或 Postman Collection。面板里还有 Token 输入框（没配 Token 时直接在那儿填，点「保存 Token」即可）。面板是 IDE 自己的工具窗口，可以拖动/缩放。
 4. 对某个 Controller 执行推送，成功后提示会给出 YAPI 链接。
 
 ### 类型结构配置
@@ -157,6 +158,7 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 | `storage` | 低 | 保存 YAPI Token |
 | `clipboard` | 低 | 复制接口路径 / URL / cURL |
 | `editor.read` | 低 | 读取光标位置，确定右键命令作用于哪个接口方法 |
+| `events` | 低 | 监听设置变更，Apply 后即时刷新右键菜单 |
 | `net:setting:yapiServer` | 中 | 访问 HTTPS 的 YAPI |
 | `net.http:setting:yapiServer` | 中 | 访问明文 HTTP 的 YAPI |
 
@@ -180,6 +182,7 @@ git ls-remote --tags https://github.com/l0ng-ai/openidea
 - `.http` 的 multipart 只生成文本字段和文件字段提示，文件需要在 IDE 里补。
 - 服务器地址推断只读当前 Controller 所在模块（或项目根）的 `src/main/resources/application.{properties,yml,yaml}`，不解析 `application-<profile>` 和远程配置；多模块端口不同或用了 profile 的项目请手动填 `serverBaseUrl`。
 - 不读取 `.easy.api.config` 与 Groovy 规则脚本；需要自定义时改插件设置或提 issue。
+- 右键菜单开关在插件启动时按全局设置写入；项目级覆盖要等该窗口点一次 Apply 才生效。
 - 类型解析按 Java 作用域规则：完整名 → 显式 import → 同包 → 通配 import → 简单名。
   带点的完整名/嵌套类名在索引里找不到时按外部类型处理，不再退回同包/import 的同名类；
   泛型实参按**实参书写处**的作用域解析，不随包装类改变。

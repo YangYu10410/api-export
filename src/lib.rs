@@ -26,6 +26,7 @@ pub mod http;
 pub mod java;
 pub mod labels;
 pub mod markdown;
+pub mod menu;
 pub mod model;
 pub mod openapi;
 pub mod postman;
@@ -41,8 +42,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use openidea_plugin::host;
 use openidea_plugin::views::{self, Body, View, ViewEvent, Viewport};
 use openidea_plugin::{
-    Error, HttpRequest, Invocation, LogLevel, NotificationAction, NotificationLevel, Plugin, Project, Task,
-    register_plugin,
+    Context, Error, Event, EventKind, HttpRequest, Invocation, LogLevel, NotificationAction, NotificationLevel,
+    Plugin, Project, Task, register_plugin,
 };
 use serde_json::{Value, json};
 
@@ -83,6 +84,8 @@ type Group = (String, String, Vec<ApiDoc>);
 pub struct ApiExport {
     /// 最近一次「选择接口导出」分析出来的接口，面板从这里渲染。
     pending: Vec<Group>,
+    /// 载入面板时所在的源文件；面板导出 OpenAPI/Postman 时按它推断服务器端口。
+    pending_file: Option<String>,
 }
 
 struct Analysis {
@@ -103,6 +106,22 @@ struct Scan {
 }
 
 impl Plugin for ApiExport {
+    fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
+        // 没有 events 权限时仍让插件启动，只是设置页改动要重启才生效。
+        let _ = host::subscribe(EventKind::SettingsChanged);
+        menu::apply();
+        Ok(())
+    }
+
+    fn handle_events(&mut self, events: &[Event], _ctx: &Invocation) {
+        if events
+            .iter()
+            .any(|event| matches!(event, Event::Other { kind, .. } if kind.as_str() == "settings-changed"))
+        {
+            menu::apply();
+        }
+    }
+
     fn run_command(&mut self, id: &str, ctx: &Invocation, arg: Option<&str>) -> Result<Option<String>, Error> {
         match id {
             "export-markdown" => export_markdown(ctx, Scope::Current),
@@ -134,11 +153,17 @@ impl Plugin for ApiExport {
 ///
 /// 用户手动配置了地址就原样使用；这里只在为空时补默认值。
 fn config_with_server(ctx: &Invocation) -> Config {
+    let project = ctx.project();
+    let current = ctx.editor().map(|editor| editor.path());
+    config_with_server_for(project.as_ref(), current.as_deref())
+}
+
+/// 同 [`config_with_server`]，但允许指定源文件：面板拿到焦点后 `ctx.editor()`
+/// 可能已经不是原来的 Controller，用载入面板时记下的文件推断端口。
+fn config_with_server_for(project: Option<&Project>, current: Option<&str>) -> Config {
     let mut config = Config::load();
     if config.server_base_url.is_empty() {
-        let project = ctx.project();
-        let current = ctx.editor().map(|editor| editor.path());
-        config.server_base_url = config::infer_server_base_url(project.as_ref(), current.as_deref());
+        config.server_base_url = config::infer_server_base_url(project, current);
         log_line(&format!("未配置服务器地址，使用 {}", config.server_base_url));
     }
     config
@@ -388,9 +413,11 @@ impl ApiExport {
             return Ok(Some("当前文件里没有可导出的接口。".to_string()));
         };
         self.pending = analysis.groups;
+        self.pending_file = ctx.editor().map(|editor| editor.path());
         let count: usize = self.pending.iter().map(|(_, _, docs)| docs.len()).sum();
         if count == 0 {
             self.pending.clear();
+            self.pending_file = None;
             return Ok(Some("当前文件里没有可导出的接口。".to_string()));
         }
         host::reveal_view(VIEW_ID)?;
@@ -407,20 +434,24 @@ impl ApiExport {
         let Some(project) = ctx.project() else {
             return Ok("请先打开一个项目。".to_string());
         };
-        let config = Config::load();
+        let task = host::begin_task("API Export: 导出选中接口", true);
+        // OpenAPI/Postman 的 servers/baseUrl 需要推断服务器地址；Markdown/YAPI 不需要。
+        let config = if matches!(target, "openapi-json" | "openapi-yaml" | "postman") {
+            config_with_server_for(Some(&project), self.pending_file.as_deref())
+        } else {
+            Config::load()
+        };
         let analysis = Analysis { project, config, groups: filter_groups(&self.pending, picked) };
         if analysis.groups.is_empty() {
             return Ok("没有勾选任何接口。".to_string());
         }
-
-        let task = host::begin_task("API Export: 导出选中接口", true);
         let labels = labels::Labels::current();
         let root = analysis.project.root()?;
         let mut written = 0usize;
         let mut write_failed = 0usize;
         let mut endpoints = 0usize;
 
-        if matches!(target, "markdown" | "both") {
+        if target == "markdown" {
             for (controller, desc, docs) in &analysis.groups {
                 endpoints += docs.len();
                 match write_group(&analysis, &root, labels, controller, desc, docs) {
@@ -439,7 +470,7 @@ impl ApiExport {
         let mut pushed = String::new();
         let mut push_failed = 0usize;
         let mut last_url = String::new();
-        if matches!(target, "yapi" | "both") {
+        if target == "yapi" {
             if analysis.config.yapi_server.is_empty() {
                 return Ok("未配置 YAPI 服务器地址：Settings › Plugins › API Export › 常规。".to_string());
             }
@@ -458,6 +489,45 @@ impl ApiExport {
             } else {
                 format!("推送 {} 个成功、{} 个失败", outcome.succeeded, outcome.failed)
             };
+        } else if matches!(target, "openapi-json" | "openapi-yaml" | "postman") {
+            let total = analysis.groups.len() as u32;
+            for (position, group) in analysis.groups.iter().enumerate() {
+                if task.is_cancelled() {
+                    break;
+                }
+                let (controller, desc, docs) = group;
+                endpoints += docs.len();
+                let stem = markdown::file_stem(desc, controller);
+                let (relative, content) = match target {
+                    "openapi-yaml" => (
+                        format!("{}/{}.yaml", analysis.config.openapi_dir, stem),
+                        openapi::to_yaml(std::slice::from_ref(group), &analysis.config),
+                    ),
+                    "postman" => (
+                        format!("{}/{}.postman_collection.json", analysis.config.postman_dir, stem),
+                        postman::to_json_pretty(std::slice::from_ref(group), &analysis.config),
+                    ),
+                    _ => (
+                        format!("{}/{}.json", analysis.config.openapi_dir, stem),
+                        openapi::to_json_pretty(std::slice::from_ref(group), &analysis.config),
+                    ),
+                };
+                let target_path = config::project_path(&root, &relative);
+                match analysis.project.write_file(&target_path, &content) {
+                    Ok(()) => {
+                        written += 1;
+                        log_line(&format!("✓ {relative}（{} 个接口）", docs.len()));
+                    }
+                    Err(error) => {
+                        write_failed += 1;
+                        log_line(&format!("✗ {controller}: {error}"));
+                    }
+                }
+                task.report(position as u32 + 1, Some(total), Some(controller.as_str()));
+            }
+            if !task.is_cancelled() {
+                task.report(total, Some(total), None);
+            }
         } else if !task.is_cancelled() {
             let total = analysis.groups.len() as u32;
             task.report(total, Some(total), None);
@@ -562,7 +632,11 @@ button:hover{background:var(--openidea-bg-hover)}
   <div class="bar">
     <button data-target="markdown">导出 Markdown</button>
     <button data-target="yapi">推送到 YAPI</button>
-    <button data-target="both">两者都要</button>
+  </div>
+  <div class="bar">
+    <button data-target="openapi-json">OpenAPI JSON</button>
+    <button data-target="openapi-yaml">OpenAPI YAML</button>
+    <button data-target="postman">Postman</button>
   </div>
   <div class="bar">
     <input id="token" type="password" placeholder="YAPI Token（未设置时填这里）" style="flex:1">
@@ -1693,6 +1767,16 @@ mod tests {
         assert!(!html.contains("/a</script>"), "数据里的 </script> 必须转义");
         assert!(html.contains("/a<\\/script>"));
         assert!(html.contains("\"m\":\"POST\""), "空名字时用方法+路径兜底");
+    }
+
+    #[test]
+    fn picker_html_lists_the_export_targets() {
+        let groups = vec![("Ctl".to_string(), String::new(), vec![ApiDoc::default()])];
+        let html = picker_html(&groups);
+        for target in ["markdown", "yapi", "openapi-json", "openapi-yaml", "postman"] {
+            assert!(html.contains(&format!("data-target=\"{target}\"")), "缺少 {target} 按钮");
+        }
+        assert!(!html.contains("data-target=\"both\""), "两者都要按钮应已移除");
     }
 
     #[test]
